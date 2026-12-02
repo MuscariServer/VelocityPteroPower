@@ -27,3 +27,40 @@ jobs:
             vpp-api/target/*.jar
             **/target/surefire-reports/*.xml
           if-no-files-found: error
+  virtual-limbo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/checkout@v4
+        with:
+          repository: Naini0712/LimboAPI
+          ref: a72ac522e7494f88089f2afa687f3e117c6ca440
+          path: limboapi-source
+          persist-credentials: false
+      - name: Build pinned LimboAPI dependency
+        working-directory: limboapi-source
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 :api:jar
+          mvn -B -ntp install:install-file -Dfile=api/build/libs/api-1.2.0.jar -DgroupId=net.elytrium.limboapi -DartifactId=api -Dversion=1.2.0 -Dpackaging=jar -DgeneratePom=true
+      - name: Verify optional adapter
+        run: |
+          mvn -B -ntp -Pvirtual-limbo,dev -pl vpp-plugin -am clean verify
+          jar tf vpp-plugin/target/*-shaded.jar > /tmp/vpp-jar-entries.txt
+          grep -Fx 'de/tubyoub/velocitypteropower/service/LimboApiGateway.class' /tmp/vpp-jar-entries.txt
+          if grep -q '^net/elytrium/limboapi/' /tmp/vpp-jar-entries.txt; then
+            echo 'LimboAPI must not be bundled'
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vpp-virtual-limbo-build
+          path: |
+            vpp-plugin/target/*-shaded.jar
+            **/target/surefire-reports/*.xml
+          if-no-files-found: error
