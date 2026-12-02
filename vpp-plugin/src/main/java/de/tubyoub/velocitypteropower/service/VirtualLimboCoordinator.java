@@ -18,8 +18,14 @@ public final class VirtualLimboCoordinator {
         this.gateway = Objects.requireNonNull(gateway);
     }
 
+    private boolean closed;
+
     public boolean enter(Player player, String target, Consumer<Throwable> failure) {
-        var reserved = sessions.reserve(player.getUniqueId(), target);
+        java.util.Optional<VirtualLimboSessions.Ticket> reserved;
+        synchronized (this) {
+            if (closed) return false;
+            reserved = sessions.reserve(player.getUniqueId(), target);
+        }
         if (reserved.isEmpty()) return false;
         var ticket = reserved.get();
         try {
@@ -90,6 +96,30 @@ public final class VirtualLimboCoordinator {
         if (!sessions.expireTransfer(ticket)) return false;
         handles.remove(ticket);
         return true;
+    }
+
+    public void shutdown() {
+        java.util.Map<UUID, VirtualLimboSessions.Session> detached;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            detached = sessions.drain();
+        }
+        RuntimeException first = null;
+        for (var session : detached.values()) {
+            var handle = handles.remove(session.ticket());
+            if (handle != null) {
+                try { handle.close(); }
+                catch (RuntimeException failure) {
+                    if (first == null) first = failure;
+                }
+            }
+        }
+        try { gateway.dispose(); }
+        catch (RuntimeException failure) {
+            if (first == null) first = failure;
+        }
+        if (first != null) throw first;
     }
 
     public boolean cancel(VirtualLimboSessions.Ticket ticket) {
