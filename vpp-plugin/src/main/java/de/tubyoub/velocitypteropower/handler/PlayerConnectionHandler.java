@@ -390,6 +390,37 @@ public class PlayerConnectionHandler {
     return false;
   }
 
+  /**
+   * Only admitted players already connected to a backend may enter here.
+   * Initial login requires a separate, authentication-safe integration.
+   */
+  private boolean tryVirtualHolding(ServerPreConnectEvent event, Player player,
+      String serverName, PteroServerInfo serverInfo) {
+    var coordinator = virtualLimbo;
+    if (coordinator == null || !configurationManager.isSendToLimboOnStart()
+        || event.getPreviousServer() == null || !player.isActive()
+        || player.getCurrentServer().isEmpty()
+        || player.getProtocolState() != ProtocolState.PLAY) {
+      return false;
+    }
+    // Do not replace an existing virtual session with a second one.
+    if (coordinator.find(player.getUniqueId()).isPresent()) {
+      event.setResult(ServerPreConnectEvent.ServerResult.denied());
+      return true;
+    }
+    event.setResult(ServerPreConnectEvent.ServerResult.denied());
+    boolean accepted = coordinator.enter(player, serverName, failure -> {
+      logger.warn("Virtual holding entry failed for {}: {}", player.getUsername(), failure.toString());
+      removeWaitingPlayer(player.getUniqueId(), serverName);
+    });
+    if (!accepted) return true;
+    if (coordinator.isWaitingFor(player.getUniqueId(), serverName)) {
+      scheduleDelayedConnect(player, serverName, serverInfo);
+      player.sendMessage(messagesManager.prefixed(MessageKey.CONNECT_SERVER_STARTING, "server", serverName));
+    }
+    return true;
+  }
+
   private void handleOfflineServerConnection(
       ServerPreConnectEvent event,
       Player player,
@@ -401,6 +432,7 @@ public class PlayerConnectionHandler {
       MessageKey key = (initiator != null && initiator.equals(player.getUniqueId()))
           ? MessageKey.CONNECT_SERVER_STARTING_INITIATOR
           : MessageKey.CONNECT_SERVER_STARTING;
+      if (tryVirtualHolding(event, player, serverName, serverInfo)) return;
       // If configured, route the player to limbo (or lobby fallback) instead of denying
       if (configurationManager.isSendToLimboOnStart()) {
         Optional<RegisteredServer> holdingOpt = findHoldingServer();
@@ -514,6 +546,7 @@ public class PlayerConnectionHandler {
       scheduleInitialIdleCheck(serverName, serverId);
     }
 
+    if (tryVirtualHolding(event, player, serverName, serverInfo)) return;
     boolean useLimbo = configurationManager.isSendToLimboOnStart();
     Optional<RegisteredServer> holdingOpt = useLimbo ? findHoldingServer() : Optional.empty();
 
