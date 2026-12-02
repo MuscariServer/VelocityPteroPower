@@ -891,6 +891,26 @@ public class PlayerConnectionHandler {
                           "server", targetServerName,
                           "seconds", String.valueOf(timeoutSec))));
       pendingConnects.remove(playerId);
+      var coordinator = virtualLimbo;
+      if (coordinator != null) {
+        coordinator.find(playerId)
+            .filter(session -> session.ticket().target().equalsIgnoreCase(targetServerName))
+            .ifPresent(session -> {
+              try {
+                coordinator.cancel(session.ticket());
+              } catch (RuntimeException failure) {
+                logger.warn("Virtual holding timeout cleanup failed for {}: {}", playerId, failure.toString());
+              }
+              autoConnectTargets.remove(playerId, targetServerName);
+              softRequeueAttempts.remove(playerId);
+              proxyServer.getPlayer(playerId).ifPresent(p -> {
+                if (p.isActive()) {
+                  p.disconnect(messagesManager.prefixed(MessageKey.CONNECT_START_TIMEOUT,
+                      "server", targetServerName, "seconds", String.valueOf(timeoutSec)));
+                }
+              });
+            });
+      }
     }
     waiting.clear();
     activeStartupWatchers.remove(targetServerName);
