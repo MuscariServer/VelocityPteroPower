@@ -9,6 +9,9 @@ import com.velocitypowered.api.proxy.server.RegisteredServer;
  * Entry is only requested after the caller has completed admission checks.
  */
 public interface VirtualLimboGateway {
+    /** Release provider resources after session cleanup. */
+    default void dispose() {}
+
     interface Session {
         /**
          * Initiates transfer, not confirmation of successful backend connection.
