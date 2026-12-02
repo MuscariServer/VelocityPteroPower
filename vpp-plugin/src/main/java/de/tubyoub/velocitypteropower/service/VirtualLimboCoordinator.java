@@ -1,0 +1,95 @@
+package de.tubyoub.velocitypteropower.service;
+
+import com.velocitypowered.api.proxy.Player;
+import com.velocitypowered.api.proxy.server.RegisteredServer;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+
+/** Coordinates admitted players; backend connection events confirm transfers. */
+public final class VirtualLimboCoordinator {
+    private final VirtualLimboGateway gateway;
+    private final VirtualLimboSessions sessions = new VirtualLimboSessions();
+    private final ConcurrentHashMap<VirtualLimboSessions.Ticket, VirtualLimboGateway.Session> handles =
+            new ConcurrentHashMap<>();
+
+    public VirtualLimboCoordinator(VirtualLimboGateway gateway) {
+        this.gateway = Objects.requireNonNull(gateway);
+    }
+
+    public boolean enter(Player player, String target, Consumer<Throwable> failure) {
+        var reserved = sessions.reserve(player.getUniqueId(), target);
+        if (reserved.isEmpty()) return false;
+        var ticket = reserved.get();
+        try {
+            gateway.enter(player, new VirtualLimboGateway.EntryListener() {
+                @Override public void onReady(VirtualLimboGateway.Session handle) {
+                    handles.put(ticket, handle);
+                    if (!sessions.markWaiting(ticket)) {
+                        handles.remove(ticket, handle);
+                        handle.close();
+                    }
+                }
+
+                @Override public void onExit() {
+                    handles.remove(ticket);
+                    // LimboAPI also exits during normal transfer. Keep the ticket
+                    // until backend confirmation or an externally enforced timeout.
+                    sessions.find(ticket.playerId()).filter(s -> s.ticket().equals(ticket))
+                            .filter(s -> s.state() != VirtualLimboSessions.State.TRANSFERRING)
+                            .ifPresent(s -> sessions.cancel(ticket));
+                }
+
+                @Override public void onFailure(Throwable cause) {
+                    handles.remove(ticket);
+                    if (sessions.cancel(ticket)) failure.accept(cause);
+                }
+            });
+        } catch (RuntimeException cause) {
+            handles.remove(ticket);
+            if (sessions.cancel(ticket)) failure.accept(cause);
+        }
+        return true;
+    }
+
+    public boolean isWaitingFor(UUID playerId, String target) {
+        return sessions.find(playerId)
+                .map(s -> s.ticket().target().equalsIgnoreCase(target)).orElse(false);
+    }
+
+    public boolean transfer(UUID playerId, RegisteredServer target) {
+        var current = sessions.find(playerId).orElse(null);
+        if (current == null || !current.ticket().target().equalsIgnoreCase(target.getServerInfo().getName())) {
+            return false;
+        }
+        var ticket = current.ticket();
+        var handle = handles.get(ticket);
+        if (handle == null || !sessions.beginTransfer(ticket)) return false;
+        try {
+            handle.transfer(target);
+            return true;
+        } catch (RuntimeException failure) {
+            handles.remove(ticket);
+            sessions.cancel(ticket);
+            throw failure;
+        }
+    }
+
+    public boolean confirm(VirtualLimboSessions.Ticket ticket, String target) {
+        if (!sessions.completeTransfer(ticket, target)) return false;
+        handles.remove(ticket);
+        return true;
+    }
+
+    public java.util.Optional<VirtualLimboSessions.Session> find(UUID playerId) {
+        return sessions.find(playerId);
+    }
+
+    public boolean cancel(VirtualLimboSessions.Ticket ticket) {
+        if (!sessions.cancel(ticket)) return false;
+        var handle = handles.remove(ticket);
+        if (handle != null) handle.close();
+        return true;
+    }
+}
