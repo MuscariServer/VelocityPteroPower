@@ -71,7 +71,11 @@ public final class LimboApiGateway implements VirtualLimboGateway {
                             @Override
                             public void close() {
                                 if (!terminal.get() && requested.compareAndSet(false, true)) {
-                                    virtualPlayer.disconnect();
+                                    // LimboPlayer.disconnect() may reconnect to the previous backend.
+                                    // Cancellation must terminate the client connection instead.
+                                    if (player.isActive()) {
+                                        player.disconnect(net.kyori.adventure.text.Component.text("Virtual waiting ended."));
+                                    }
                                 }
                             }
                         });
