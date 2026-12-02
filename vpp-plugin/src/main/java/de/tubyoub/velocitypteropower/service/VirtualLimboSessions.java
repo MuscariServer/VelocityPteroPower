@@ -55,6 +55,15 @@ public final class VirtualLimboSessions {
         return true;
     }
 
+    /** Atomically expire only the specified in-flight transfer. */
+    public synchronized boolean expireTransfer(Ticket ticket) {
+        Session current = sessions.get(ticket.playerId());
+        if (current == null || !current.ticket().equals(ticket)
+                || current.state() != State.TRANSFERRING) return false;
+        sessions.remove(ticket.playerId());
+        return true;
+    }
+
     public synchronized boolean cancel(Ticket ticket) {
         Session current = sessions.get(ticket.playerId());
         if (current == null || !current.ticket().equals(ticket)) {
