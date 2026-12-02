@@ -1165,6 +1165,17 @@ public class PlayerConnectionHandler {
         try {
           if (coordinator.transfer(player.getUniqueId(), targetServer)) {
             logger.info("Requested virtual holding transfer for {} to {}.", player.getUsername(), serverName);
+            proxyServer.getScheduler().buildTask(plugin, () -> {
+              if (!coordinator.expireTransfer(ticket)) return;
+              pending.cancelled = true;
+              pendingConnects.remove(player.getUniqueId(), pending);
+              autoConnectTargets.remove(player.getUniqueId(), serverName);
+              removeWaitingPlayer(player.getUniqueId(), serverName);
+              logger.warn("Virtual holding transfer timed out for {} to {}.", player.getUsername(), serverName);
+              if (player.isActive()) {
+                player.disconnect(Component.text("Timed out connecting to the requested server."));
+              }
+            }).delay(60, TimeUnit.SECONDS).schedule();
           }
         } catch (RuntimeException failure) {
           logger.warn("Virtual holding transfer failed for {}: {}", player.getUsername(), failure.toString());
