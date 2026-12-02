@@ -16,6 +16,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class LimboApiGateway implements VirtualLimboGateway {
     private final Limbo limbo;
 
+    /** Resolve the installed provider without exposing LimboAPI types to the normal build. */
+    public static LimboApiGateway fromProxy(com.velocitypowered.api.proxy.ProxyServer proxy) {
+        Object provider = proxy.getPluginManager().getPlugin("limboapi")
+                .flatMap(container -> container.getInstance())
+                .orElseThrow(() -> new IllegalStateException("LimboAPI is not installed or initialized"));
+        if (!(provider instanceof LimboFactory factory)) {
+            throw new IllegalStateException("Installed LimboAPI does not implement the expected LimboFactory");
+        }
+        return new LimboApiGateway(factory);
+    }
+
     public LimboApiGateway(LimboFactory factory) {
         Objects.requireNonNull(factory);
         var world = factory.createVirtualWorld(Dimension.OVERWORLD, 0.5, 65, 0.5, 0, 0);
