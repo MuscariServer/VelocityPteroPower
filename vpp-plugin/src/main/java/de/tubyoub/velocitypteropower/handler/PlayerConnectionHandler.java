@@ -78,6 +78,20 @@ public class PlayerConnectionHandler {
   private final Set<String> joinedSinceColdStart = ConcurrentHashMap.newKeySet();
   private final Map<UUID, String> autoConnectTargets = new ConcurrentHashMap<>();
 
+  // Optional integration: null preserves the original physical holding behavior.
+  private volatile de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator virtualLimbo;
+
+  public void setVirtualLimboCoordinator(
+      de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator coordinator) {
+    this.virtualLimbo = coordinator;
+  }
+
+  private boolean hasVirtualWaiter(UUID playerId, String target) {
+    var coordinator = virtualLimbo;
+    return coordinator != null && coordinator.isWaitingFor(playerId, target);
+  }
+
+
   public PlayerConnectionHandler(ProxyServer proxyServer, VelocityPteroPower plugin) {
     this.proxyServer = proxyServer;
     this.plugin = plugin;
@@ -937,6 +951,9 @@ public class PlayerConnectionHandler {
         continue;
       }
       Player player = playerOpt.get();
+      if (player.isActive() && hasVirtualWaiter(playerId, targetServerName)) {
+        continue;
+      }
       if (!player.isActive() || player.getCurrentServer().isEmpty()) {
         logger.info(
             "Player {} disconnected or left limbo while waiting for {}. Cancelling connect task.",
