@@ -240,6 +240,12 @@ lifecycle:
   # Or list specific servers by name.
   shutdownOnProxyExit: []
 
+# Experimental virtual waiting (requires the virtual-limbo build and LimboAPI).
+# Disabled by default. Restart the proxy after changing this setting.
+# Initial login is not supported yet; existing admission checks remain in force.
+virtualLimbo:
+  enabled: false
+
 # Multi-lobby/limbo balancer settings
 lobbyBalancer:
   # Enable the built-in balancer logic provided by VPP. If you plan to use an external addon that registers a RoutingProvider,
