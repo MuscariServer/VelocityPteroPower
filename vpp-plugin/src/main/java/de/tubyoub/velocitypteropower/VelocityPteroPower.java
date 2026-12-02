@@ -53,6 +53,7 @@ public class VelocityPteroPower {
     private de.tubyoub.velocitypteropower.util.PanelRequestScheduler panelRequestScheduler;
     private UpdateService updateService;
     private PlayerConnectionHandler playerConnectionHandler;
+    private de.tubyoub.velocitypteropower.service.VirtualLimboGateway virtualLimboGateway;
     private ServerLifecycleManager serverLifecycleManager;
     private ServerSwitchListener serverSwitchListener;
     private LobbyBalancerManager lobbyBalancerManager;
@@ -295,6 +296,7 @@ public class VelocityPteroPower {
 
         commandManager.register(
                 commandManager.metaBuilder("ptero").aliases("vpp").build(), new PteroCommand(this));
+        initializeVirtualLimbo();
         proxyServer.getEventManager().register(this, playerConnectionHandler);
         proxyServer.getEventManager().register(this, serverSwitchListener);
         if (configurationManager.isExternalMaintenanceProvidersEnabled() && maintenanceCoordinator != null) {
@@ -360,6 +362,23 @@ public class VelocityPteroPower {
         updateService.performUpdateCheck();
 
         filteredLogger.info("VelocityPteroPower v{} successfully loaded.", VERSION);
+    }
+
+    private void initializeVirtualLimbo() {
+        if (!configurationManager.isVirtualLimboEnabled()) return;
+        try {
+            Class<?> adapter = Class.forName(
+                    "de.tubyoub.velocitypteropower.service.LimboApiGateway",
+                    true, getClass().getClassLoader());
+            var gateway = (de.tubyoub.velocitypteropower.service.VirtualLimboGateway)
+                    adapter.getMethod("fromProxy", ProxyServer.class).invoke(null, proxyServer);
+            var coordinator = new de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator(gateway);
+            this.virtualLimboGateway = gateway;
+            playerConnectionHandler.setVirtualLimboCoordinator(coordinator);
+            filteredLogger.info("Experimental virtual holding initialized (existing backend players only).");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            filteredLogger.warn("Virtual holding unavailable; retaining existing waiting behavior: {}", failure.toString());
+        }
     }
 
     @Subscribe
