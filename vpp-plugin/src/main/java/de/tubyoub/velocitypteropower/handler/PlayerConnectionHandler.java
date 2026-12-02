@@ -136,6 +136,16 @@ public class PlayerConnectionHandler {
    * Called on player disconnect.
    */
   public void cancelPendingConnect(UUID playerId) {
+    var coordinator = virtualLimbo;
+    if (coordinator != null) {
+      coordinator.find(playerId).ifPresent(session -> {
+        try {
+          coordinator.cancel(session.ticket());
+        } catch (RuntimeException failure) {
+          logger.warn("Virtual holding cleanup failed for {}: {}", playerId, failure.toString());
+        }
+      });
+    }
     softRequeueAttempts.remove(playerId);
     PendingConnect pending = pendingConnects.remove(playerId);
     if (pending != null) {
