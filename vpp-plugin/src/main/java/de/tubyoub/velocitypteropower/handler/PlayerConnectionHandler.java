@@ -1090,6 +1090,40 @@ public class PlayerConnectionHandler {
 
     RegisteredServer targetServer = serverOpt.get();
 
+    // Virtual players have no current backend; use the gateway rather than
+    // the ordinary Velocity connection path. Completion is confirmed separately.
+    var coordinator = virtualLimbo;
+    if (coordinator != null) {
+      var virtualSession = coordinator.find(player.getUniqueId()).orElse(null);
+      if (virtualSession != null) {
+        var ticket = virtualSession.ticket();
+        if (!ticket.target().equalsIgnoreCase(serverName)) return;
+        if (virtualSession.state() ==
+            de.tubyoub.velocitypteropower.service.VirtualLimboSessions.State.TRANSFERRING) return;
+        if (virtualSession.state() ==
+            de.tubyoub.velocitypteropower.service.VirtualLimboSessions.State.ENTERING) {
+          proxyServer.getScheduler().buildTask(plugin, () -> {
+            if (coordinator.find(player.getUniqueId()).map(s -> s.ticket().equals(ticket)).orElse(false)) {
+              connectPlayerToServer(player, serverName, fromStartupWait);
+            }
+          }).delay(CONNECT_RETRY_DELAY_SECONDS, TimeUnit.SECONDS).schedule();
+          return;
+        }
+        try {
+          if (coordinator.transfer(player.getUniqueId(), targetServer)) {
+            logger.info("Requested virtual holding transfer for {} to {}.", player.getUsername(), serverName);
+          }
+        } catch (RuntimeException failure) {
+          logger.warn("Virtual holding transfer failed for {}: {}", player.getUsername(), failure.toString());
+          pendingConnects.remove(player.getUniqueId(), pending);
+          removeWaitingPlayer(player.getUniqueId(), serverName);
+          player.disconnect(Component.text("Unable to connect to the requested server."));
+        }
+        return;
+      }
+    }
+
+
     if (player
         .getCurrentServer()
         .map(cs -> cs.getServer().equals(targetServer))
