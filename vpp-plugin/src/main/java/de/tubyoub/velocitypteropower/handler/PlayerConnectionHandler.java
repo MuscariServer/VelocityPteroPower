@@ -1048,6 +1048,29 @@ public class PlayerConnectionHandler {
     }
   }
 
+  /** A transfer request alone is not proof of a successful backend join. */
+  @Subscribe
+  public void onVirtualBackendConnected(com.velocitypowered.api.event.player.ServerPostConnectEvent event) {
+    var coordinator = virtualLimbo;
+    if (coordinator == null) return;
+    Player player = event.getPlayer();
+    var session = coordinator.find(player.getUniqueId()).orElse(null);
+    if (session == null) return;
+    var current = player.getCurrentServer().orElse(null);
+    if (current == null) return;
+    String target = current.getServerInfo().getName();
+    if (!coordinator.confirm(session.ticket(), target)) return;
+    joinedSinceColdStart.add(target);
+    PendingConnect pending = pendingConnects.get(player.getUniqueId());
+    if (pending != null && pending.serverName.equalsIgnoreCase(target)) {
+      pending.cancelled = true;
+      pendingConnects.remove(player.getUniqueId(), pending);
+    }
+    autoConnectTargets.remove(player.getUniqueId(), target);
+    removeWaitingPlayer(player.getUniqueId(), session.ticket().target());
+    logger.info("Confirmed virtual holding transfer for {} to {}.", player.getUsername(), target);
+  }
+
   private void connectPlayerToServer(Player player, String serverName) {
     connectPlayerToServer(player, serverName, false);
   }
