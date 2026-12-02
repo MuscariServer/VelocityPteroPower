@@ -51,6 +51,29 @@ class VirtualLimboCoordinatorTest {
         assertTrue(coordinator.find(id).isEmpty());
     }
 
+    @Test void timeoutOnlyExpiresMatchingInFlightTransfer() {
+        enter();
+        var ticket = coordinator.find(id).orElseThrow().ticket();
+        assertFalse(coordinator.expireTransfer(ticket));
+        listener.onReady(handle);
+        assertFalse(coordinator.expireTransfer(ticket));
+        assertTrue(coordinator.transfer(id, target));
+        assertTrue(coordinator.expireTransfer(ticket));
+        assertFalse(coordinator.confirm(ticket, "sv02"));
+        enter();
+        assertFalse(coordinator.expireTransfer(ticket));
+        assertTrue(coordinator.isWaitingFor(id, "sv02"));
+    }
+
+    @Test void confirmedTransferCannotBeExpired() {
+        enter();
+        listener.onReady(handle);
+        var ticket = coordinator.find(id).orElseThrow().ticket();
+        assertTrue(coordinator.transfer(id, target));
+        assertTrue(coordinator.confirm(ticket, "sv02"));
+        assertFalse(coordinator.expireTransfer(ticket));
+    }
+
     @Test void duplicateEntryRejected() {
         enter();
         assertFalse(coordinator.enter(player, "sv03", failure -> fail(failure)));
