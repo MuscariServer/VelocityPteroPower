@@ -115,6 +115,37 @@ class VirtualLimboCoordinatorTest {
         assertTrue(coordinator.find(id).isEmpty());
     }
 
+    @Test void shutdownClosesReadySessionBeforeDisposalAndRejectsEntry() {
+        enter();
+        listener.onReady(handle);
+        coordinator.shutdown();
+        var order = inOrder(handle, gateway);
+        order.verify(handle).close();
+        order.verify(gateway).dispose();
+        assertTrue(coordinator.find(id).isEmpty());
+        assertFalse(coordinator.enter(player, "sv02", failure -> fail(failure)));
+        coordinator.shutdown();
+        verify(gateway, times(1)).dispose();
+    }
+
+    @Test void lateReadyAfterShutdownDoesNotRestoreSession() {
+        enter();
+        coordinator.shutdown();
+        listener.onReady(handle);
+        verify(handle).close();
+        assertTrue(coordinator.find(id).isEmpty());
+    }
+
+    @Test void shutdownDisposesProviderEvenIfHandleCloseFails() {
+        enter();
+        listener.onReady(handle);
+        doThrow(new IllegalStateException("close failed")).when(handle).close();
+        assertThrows(IllegalStateException.class, coordinator::shutdown);
+        verify(gateway).dispose();
+        assertTrue(coordinator.find(id).isEmpty());
+        assertFalse(coordinator.enter(player, "sv02", failure -> fail(failure)));
+    }
+
     @Test void transferFailureReleasesReservation() {
         enter();
         listener.onReady(handle);
