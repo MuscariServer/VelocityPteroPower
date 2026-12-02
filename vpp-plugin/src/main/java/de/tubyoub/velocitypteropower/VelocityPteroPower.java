@@ -53,7 +53,7 @@ public class VelocityPteroPower {
     private de.tubyoub.velocitypteropower.util.PanelRequestScheduler panelRequestScheduler;
     private UpdateService updateService;
     private PlayerConnectionHandler playerConnectionHandler;
-    private de.tubyoub.velocitypteropower.service.VirtualLimboGateway virtualLimboGateway;
+    private de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator virtualLimboCoordinator;
     private ServerLifecycleManager serverLifecycleManager;
     private ServerSwitchListener serverSwitchListener;
     private LobbyBalancerManager lobbyBalancerManager;
@@ -373,7 +373,7 @@ public class VelocityPteroPower {
             var gateway = (de.tubyoub.velocitypteropower.service.VirtualLimboGateway)
                     adapter.getMethod("fromProxy", ProxyServer.class).invoke(null, proxyServer);
             var coordinator = new de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator(gateway);
-            this.virtualLimboGateway = gateway;
+            this.virtualLimboCoordinator = coordinator;
             playerConnectionHandler.setVirtualLimboCoordinator(coordinator);
             filteredLogger.info("Experimental virtual holding initialized (existing backend players only).");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
@@ -383,6 +383,11 @@ public class VelocityPteroPower {
 
     @Subscribe
     public void onProxyShutdown(ProxyShutdownEvent event) {
+        try {
+            if (virtualLimboCoordinator != null) virtualLimboCoordinator.shutdown();
+        } catch (RuntimeException failure) {
+            filteredLogger.warn("Virtual holding shutdown failed: {}", failure.toString());
+        }
         try {
             var rawList = configurationManager.getShutdownOnProxyExitList();
             if (serverInfoMap == null || rawList == null) return;
