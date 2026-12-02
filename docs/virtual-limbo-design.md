@@ -23,3 +23,23 @@ Optional LimboAPI integration in VPP core; preserve all existing admission check
 
 ## Baselines and open issues
 VPP baseline e852f21 (0.9.6-beta); prior local baseline verify passed 92 tests. LimboAPI 1.2.0 with typed Gson map compatibility fix previously initialized on the test Velocity 4.3.2-SNAPSHOT. Actual login/transfer remains unverified. Existing modern forwarding compatibility is a separate prerequisite; if a backend cannot already accept the secure proxy connection, report that limitation rather than modify it. Panel API timeouts also need independent handling.
+
+## Detailed integration plan
+The branch already contains VirtualLimboGateway, VirtualLimboSessions, VirtualLimboCoordinator and optional PlayerConnectionHandler hooks. Reuse these rather than introducing a second queue. No provider is wired in VelocityPteroPower yet.
+
+| State | Entry condition | Exit condition |
+| --- | --- | --- |
+| ENTERING | Admission checks passed, unique ticket reserved | Provider ready, failure, disconnect or bounded entry timeout |
+| WAITING | Provider confirms spawn | Target ready, cancellation or startup timeout |
+| TRANSFERRING | Target matches ticket and provider accepts transfer | Matching ServerPostConnectEvent, failure, disconnect or bounded transfer timeout |
+
+Use ticket generation to reject stale callbacks. Keep the existing startup watcher as the owner of server power and queue scheduling. Do not count a transfer request as a successful join. Clear pending retries, persistent queue entries and virtual session handles on terminal outcomes. A provider must not close a newer session in response to a stale callback. Validate timeout and shutdown cleanup before enabling the provider.
+
+### Initial connection
+The existing tryVirtualHolding hook requires a previous backend and PLAY state. It does not satisfy first-login waiting. Do not remove these guards or use LoginLimboRegisterEvent as an authentication bypass. Investigate a post-authentication entry point and preserve LoginEvent denial, permission setup, routing, whitelist, maintenance and start-password gates. Test initial login independently from backend-to-backend switching.
+
+### Provider and rollout
+Use an optional LimboAPI adapter behind VirtualLimboGateway, disabled by default. Validate dependency presence and supported protocol at initialization; fail safely without changing existing backend configuration. Test the adapter and timeout paths with fake gateways before runtime tests. Preserve existing physical waiting behavior when disabled. Do not deploy or merge until CI and representative runtime tests pass.
+
+### Backend compatibility gate
+Virtual waiting does not solve online-mode backend rejection by Velocity modern forwarding. For unchanged online-mode backends, separately evaluate authenticated client-side transfer to the original backend endpoint where the client supports it, including reachability, version compatibility, modded handshake and security. This is an alternative architecture to investigate, not an implemented or verified capability. Never switch backend authentication off to satisfy this requirement.
