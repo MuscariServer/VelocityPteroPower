@@ -1267,8 +1267,16 @@ public class PlayerConnectionHandler {
               if (!coordinator.expireTransfer(ticket)) return;
               pending.cancelled = true;
               pendingConnects.remove(player.getUniqueId(), pending);
+              if (proxyServer.getPlayer(player.getUniqueId()).orElse(null) != player
+                  || coordinator.find(player.getUniqueId()).isPresent()
+                  || pendingConnects.containsKey(player.getUniqueId())) return;
               autoConnectTargets.remove(player.getUniqueId(), serverName);
               removeWaitingPlayer(player.getUniqueId(), serverName);
+              // The backend may have connected before its post-connect event was delivered.
+              if (player.getCurrentServer().map(cs -> cs.getServer().equals(targetServer)).orElse(false)) {
+                joinedSinceColdStart.add(serverName);
+                return;
+              }
               logger.warn("Virtual holding transfer timed out for {} to {}.", player.getUsername(), serverName);
               if (player.isActive()) {
                 player.disconnect(Component.text("Timed out connecting to the requested server."));
