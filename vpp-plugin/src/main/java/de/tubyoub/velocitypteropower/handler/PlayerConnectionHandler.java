@@ -982,6 +982,10 @@ public class PlayerConnectionHandler {
   }
 
   private void handleStartupTimeout(String targetServerName, Set<UUID> waiting) {
+    UUID observedGeneration;
+    synchronized (startingServers) {
+      observedGeneration = plugin.getStartingServerGenerations().get(targetServerName);
+    }
     logger.error(
         "Server {} did not come online within the expected time. Cancelling connect tasks for {} player(s).",
         targetServerName,
@@ -1043,7 +1047,7 @@ public class PlayerConnectionHandler {
       // Explicit timeout cancellation retains the original CANCEL policy.
       waitingPlayers.computeIfPresent(targetServerName, (name, current) -> {
         if (current != waiting || !current.isEmpty()) return current;
-        releaseStartingState(name);
+        releaseObservedStartingState(name, observedGeneration);
         return null;
       });
     }
@@ -1059,6 +1063,17 @@ public class PlayerConnectionHandler {
       plugin.getStartingServerGenerations().remove(serverName);
       plugin.getStartingServersSince().remove(serverName);
       startingServers.remove(serverName);
+    }
+  }
+
+  /** Do not release a replacement start after delayed timeout cleanup. */
+  private boolean releaseObservedStartingState(String serverName, UUID observedGeneration) {
+    synchronized (startingServers) {
+      if (!startingServers.contains(serverName)
+          || !java.util.Objects.equals(plugin.getStartingServerGenerations().get(serverName),
+              observedGeneration)) return false;
+      releaseStartingState(serverName);
+      return true;
     }
   }
 
