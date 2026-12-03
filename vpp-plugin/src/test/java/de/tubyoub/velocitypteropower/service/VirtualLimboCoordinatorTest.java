@@ -216,4 +216,46 @@ class VirtualLimboCoordinatorTest {
         assertTrue(coordinator.find(replacement).isPresent());
         assertFalse(coordinator.transfer(player, target));
     }
+
+    @Test void duplicateReadyDoesNotCloseActiveHandle() {
+        enter();
+        listener.onReady(handle);
+        listener.onReady(handle);
+        verify(handle, never()).close();
+        assertTrue(coordinator.transfer(player, target));
+    }
+
+    @Test void duplicateReadyAfterShutdownClosesHandleOnlyOnce() {
+        enter();
+        listener.onReady(handle);
+        coordinator.shutdown();
+        listener.onReady(handle);
+        listener.onReady(handle);
+        coordinator.shutdown();
+        verify(handle, times(1)).close();
+        verify(gateway, times(1)).dispose();
+        assertTrue(coordinator.find(player).isEmpty());
+        assertFalse(coordinator.transfer(player, target));
+    }
+
+    @Test void repeatedLateReadyAfterEntryTimeoutClosesOnlyOnce() {
+        enter();
+        var ticket = coordinator.find(player).orElseThrow().ticket();
+        assertTrue(coordinator.expireEntry(ticket));
+        listener.onReady(handle);
+        listener.onReady(handle);
+        coordinator.shutdown();
+        verify(handle, times(1)).close();
+        assertTrue(coordinator.find(player).isEmpty());
+    }
+
+    @Test void failedCloseIsNotRepeatedByLateReady() {
+        enter();
+        listener.onReady(handle);
+        doThrow(new IllegalStateException("close failed")).when(handle).close();
+        assertThrows(IllegalStateException.class, coordinator::shutdown);
+        listener.onReady(handle);
+        verify(handle, times(1)).close();
+        verify(gateway, times(1)).dispose();
+    }
 }
