@@ -1262,10 +1262,21 @@ public class PlayerConnectionHandler {
     if (waiting != null) {
       waiting.remove(playerId);
     }
-    softRequeueAttempts.remove(playerId);
     clearStartingStateIfEmpty(serverName);
+    // A late cleanup for one target must not clear another target's queue.
+    boolean waitingElsewhere = waitingPlayers.entrySet().stream()
+        .anyMatch(entry -> !entry.getKey().equalsIgnoreCase(serverName)
+            && entry.getValue().contains(playerId));
+    PendingConnect pending = pendingConnects.get(playerId);
+    if (waitingElsewhere || (pending != null && !pending.serverName.equalsIgnoreCase(serverName))) {
+      return;
+    }
+    softRequeueAttempts.remove(playerId);
     if (plugin.getPersistentQueueService() != null) {
-      plugin.getPersistentQueueService().clear(playerId);
+      var persisted = plugin.getPersistentQueueService().get(playerId);
+      if (persisted != null && serverName.equalsIgnoreCase(persisted.targetServer)) {
+        plugin.getPersistentQueueService().clear(playerId);
+      }
     }
   }
 
