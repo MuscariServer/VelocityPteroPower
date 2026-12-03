@@ -48,6 +48,7 @@ public class PlayerConnectionHandler {
     final Player owner;
     int retryCount;
     volatile boolean cancelled;
+    volatile boolean transferRequested;
     final long transferStartedAt;
     int softRequeueCount;
     final boolean fromStartupWait;
@@ -396,6 +397,7 @@ public class PlayerConnectionHandler {
         activePending != null
             && activePending.owner == player
             && !activePending.cancelled
+            && activePending.transferRequested
             && activePending.serverName.equalsIgnoreCase(serverName);
     if (vppInitiated) {
       logger.debug(
@@ -1372,6 +1374,7 @@ public class PlayerConnectionHandler {
           return;
         }
         try {
+          pending.transferRequested = true;
           if (coordinator.transfer(player, targetServer)) {
             logger.info("Requested virtual holding transfer for {} to {}.", player.getUsername(), serverName);
             proxyServer.getScheduler().buildTask(plugin, () -> {
@@ -1401,6 +1404,8 @@ public class PlayerConnectionHandler {
                 player.disconnect(Component.text("Timed out connecting to the requested server."));
               }
             }).delay(60, TimeUnit.SECONDS).schedule();
+          } else {
+            pending.transferRequested = false;
           }
         } catch (RuntimeException failure) {
           logger.warn("Virtual holding transfer failed for {}: {}", player.getUsername(), failure.toString());
@@ -1449,9 +1454,11 @@ public class PlayerConnectionHandler {
         state,
         pending.retryCount + 1,
         fromStartupWait);
+    pending.transferRequested = true;
     autoConnectTargets.put(player.getUniqueId(), serverName);
     player.createConnectionRequest(targetServer).connect().whenComplete((result, throwable) -> {
       if (!ownsPendingConnect(player, pending)) return;
+      pending.transferRequested = false;
       autoConnectTargets.remove(player.getUniqueId(), serverName);
       if (!player.isActive()) {
         cancelPendingConnect(player);
