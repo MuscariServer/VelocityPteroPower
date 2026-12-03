@@ -92,6 +92,13 @@ public final class VirtualLimboCoordinator {
         return sessions.find(playerId);
     }
 
+    public boolean expireEntry(VirtualLimboSessions.Ticket ticket) {
+        if (!sessions.expireEntry(ticket)) return false;
+        var handle = handles.remove(ticket);
+        if (handle != null) handle.close();
+        return true;
+    }
+
     public boolean expireTransfer(VirtualLimboSessions.Ticket ticket) {
         if (!sessions.expireTransfer(ticket)) return false;
         handles.remove(ticket);
