@@ -1451,6 +1451,7 @@ public class PlayerConnectionHandler {
         fromStartupWait);
     autoConnectTargets.put(player.getUniqueId(), serverName);
     player.createConnectionRequest(targetServer).connect().whenComplete((result, throwable) -> {
+      if (!ownsPendingConnect(player, pending)) return;
       autoConnectTargets.remove(player.getUniqueId(), serverName);
       if (!player.isActive()) {
         cancelPendingConnect(player);
@@ -1458,7 +1459,7 @@ public class PlayerConnectionHandler {
       }
 
       PendingConnect current = pendingConnects.get(player.getUniqueId());
-      if (current == null || current.cancelled) {
+      if (current != pending || !ownsPendingConnect(player, pending)) {
         return;
       }
 
@@ -1489,13 +1490,13 @@ public class PlayerConnectionHandler {
         case SUCCESS -> {
           joinedSinceColdStart.add(serverName);
           logger.info("{} moved to {}", player.getUsername(), serverName);
-          pendingConnects.remove(player.getUniqueId());
+          if (!pendingConnects.remove(player.getUniqueId(), pending)) return;
           removeWaitingPlayer(player.getUniqueId(), serverName);
         }
         case ALREADY_CONNECTED -> {
           joinedSinceColdStart.add(serverName);
           logger.debug("{} was already on {}", player.getUsername(), serverName);
-          pendingConnects.remove(player.getUniqueId());
+          if (!pendingConnects.remove(player.getUniqueId(), pending)) return;
           removeWaitingPlayer(player.getUniqueId(), serverName);
         }
         case SERVER_DISCONNECTED -> {
@@ -1509,7 +1510,7 @@ public class PlayerConnectionHandler {
                 "Connect status for {} to {} was SERVER_DISCONNECTED with backend reason — not retrying.",
                 player.getUsername(),
                 serverName);
-            pendingConnects.remove(player.getUniqueId());
+            if (!pendingConnects.remove(player.getUniqueId(), pending)) return;
             removeWaitingPlayer(player.getUniqueId(), serverName);
             return;
           }
@@ -1520,7 +1521,7 @@ public class PlayerConnectionHandler {
               "Connect status for {} to {} was SERVER_DISCONNECTED — not retrying (backend message preserved).",
               player.getUsername(),
               serverName);
-          pendingConnects.remove(player.getUniqueId());
+          if (!pendingConnects.remove(player.getUniqueId(), pending)) return;
           removeWaitingPlayer(player.getUniqueId(), serverName);
         }
         case CONNECTION_IN_PROGRESS -> scheduleConnectRetry(player, serverName, current, status.name());
@@ -1530,7 +1531,7 @@ public class PlayerConnectionHandler {
               player.getUsername(),
               serverName,
               status);
-          pendingConnects.remove(player.getUniqueId());
+          if (!pendingConnects.remove(player.getUniqueId(), pending)) return;
           removeWaitingPlayer(player.getUniqueId(), serverName);
         }
       }
@@ -1538,7 +1539,7 @@ public class PlayerConnectionHandler {
   }
 
   private boolean trySoftRequeueAfterPrematureKick(Player player, String serverName, PendingConnect pending) {
-    if (!pending.fromStartupWait) {
+    if (!ownsPendingConnect(player, pending) || !pending.fromStartupWait) {
       return false;
     }
     int grace = configurationManager.getSoftRequeueGraceSeconds();
@@ -1559,9 +1560,9 @@ public class PlayerConnectionHandler {
     if (info == null) {
       return false;
     }
+    if (!pendingConnects.remove(player.getUniqueId(), pending)) return false;
     pending.softRequeueCount = attempts + 1;
     softRequeueAttempts.put(player.getUniqueId(), pending.softRequeueCount);
-    pendingConnects.remove(player.getUniqueId());
     logger.info(
         "Soft-requeueing {} for {} after premature SERVER_DISCONNECTED ({}/{}).",
         player.getUsername(),
@@ -1600,6 +1601,7 @@ public class PlayerConnectionHandler {
       cancelPendingConnect(player);
       return;
     }
+    if (!ownsPendingConnect(player, pending)) return;
     pending.retryCount++;
     if (pending.retryCount > MAX_CONNECT_RETRIES) {
       logger.warn(
@@ -1608,7 +1610,7 @@ public class PlayerConnectionHandler {
           player.getUsername(),
           MAX_CONNECT_RETRIES,
           reason);
-      pendingConnects.remove(player.getUniqueId());
+      if (!pendingConnects.remove(player.getUniqueId(), pending)) return;
       removeWaitingPlayer(player.getUniqueId(), serverName);
       return;
     }
@@ -1622,9 +1624,20 @@ public class PlayerConnectionHandler {
         MAX_CONNECT_RETRIES);
     proxyServer
         .getScheduler()
-        .buildTask(plugin, () -> connectPlayerToServer(player, serverName, pending.fromStartupWait))
+        .buildTask(plugin, () -> {
+          if (ownsPendingConnect(player, pending)) {
+            connectPlayerToServer(player, serverName, pending.fromStartupWait);
+          }
+        })
         .delay(CONNECT_RETRY_DELAY_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
         .schedule();
+  }
+
+  private boolean ownsPendingConnect(Player player, PendingConnect pending) {
+    Player registered = proxyServer.getPlayer(player.getUniqueId()).orElse(null);
+    return pending.owner == player && !pending.cancelled
+        && (registered == null || registered == player)
+        && pendingConnects.get(player.getUniqueId()) == pending;
   }
 
   private boolean isCurrentStartupGeneration(String serverName, UUID generation) {
