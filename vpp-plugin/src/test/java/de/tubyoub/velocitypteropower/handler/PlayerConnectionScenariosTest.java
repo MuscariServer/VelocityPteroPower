@@ -127,6 +127,7 @@ class PlayerConnectionScenariosTest {
         when(plugin.getPlayerCooldowns()).thenReturn(new ConcurrentHashMap<>());
         when(plugin.getStartInitiators()).thenReturn(new ConcurrentHashMap<>());
         when(plugin.getStartingServersSince()).thenReturn(new ConcurrentHashMap<>());
+        when(plugin.getStartingServerGenerations()).thenReturn(new ConcurrentHashMap<>());
         when(plugin.getWhitelistManager()).thenReturn(whitelist);
         when(plugin.getServerLifecycleManager()).thenReturn(lifecycle);
         when(plugin.getLobbyBalancerManager()).thenReturn(balancer);
