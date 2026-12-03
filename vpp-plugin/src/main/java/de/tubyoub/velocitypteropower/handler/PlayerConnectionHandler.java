@@ -5,6 +5,7 @@ import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.event.connection.PostLoginEvent;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.network.ProtocolState;
+import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ConnectionRequestBuilder;
@@ -106,6 +107,25 @@ public class PlayerConnectionHandler {
 
   private boolean hasVirtualPostLoginAdmission(Player player) {
     return player.isActive() && postLoginPlayers.get(player.getUniqueId()) == player;
+  }
+
+  /** Eligibility only; the caller must still complete all offline-target admission checks. */
+  private boolean isInitialVirtualHoldingEligible(ServerPreConnectEvent event, Player player) {
+    if (!configurationManager.isVirtualLimboInitialLoginEnabled()
+        || virtualLimbo == null
+        || event.getPlayer() != player
+        || !hasVirtualPostLoginAdmission(player)
+        || event.getPreviousServer() != null
+        || player.getCurrentServer().isPresent()
+        || !event.getResult().isAllowed()) {
+      return false;
+    }
+    var version = player.getProtocolVersion();
+    if (version == null || !version.isSupported()) return false;
+    var state = player.getProtocolState();
+    return version.compareTo(ProtocolVersion.MINECRAFT_1_20_2) < 0
+        ? state == ProtocolState.PLAY
+        : state == ProtocolState.CONFIGURATION;
   }
 
   // Optional integration: null preserves the original physical holding behavior.
