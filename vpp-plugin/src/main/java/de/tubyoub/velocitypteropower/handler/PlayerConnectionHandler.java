@@ -109,7 +109,9 @@ public class PlayerConnectionHandler {
   }
 
   private boolean hasVirtualPostLoginAdmission(Player player) {
-    return player.isActive() && postLoginPlayers.get(player.getUniqueId()) == player;
+    return player.isActive()
+        && postLoginPlayers.get(player.getUniqueId()) == player
+        && proxyServer.getPlayer(player.getUniqueId()).orElse(null) == player;
   }
 
   /** Eligibility only; the caller must still complete all offline-target admission checks. */
@@ -120,7 +122,8 @@ public class PlayerConnectionHandler {
         || !hasVirtualPostLoginAdmission(player)
         || event.getPreviousServer() != null
         || player.getCurrentServer().isPresent()
-        || !event.getResult().isAllowed()) {
+        || !event.getResult().isAllowed()
+        || event.getResult().getServer().filter(event.getOriginalServer()::equals).isEmpty()) {
       return false;
     }
     var version = player.getProtocolVersion();
@@ -513,7 +516,10 @@ public class PlayerConnectionHandler {
     boolean switching = configurationManager.isVirtualLimboEnabled()
         && event.getPreviousServer() != null && player.isActive()
         && player.getCurrentServer().isPresent()
-        && player.getProtocolState() == ProtocolState.PLAY;
+        && player.getProtocolState() == ProtocolState.PLAY
+        && proxyServer.getPlayer(player.getUniqueId()).orElse(null) == player
+        && event.getResult().isAllowed()
+        && event.getResult().getServer().filter(event.getOriginalServer()::equals).isPresent();
     if (coordinator == null || (!initial && !switching)) {
       return false;
     }
