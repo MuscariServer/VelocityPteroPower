@@ -736,6 +736,13 @@ public class VelocityPteroPower {
         return startingServersSince;
     }
 
+    /** Ignore sweep observations whose recorded start has already been replaced. */
+    private void clearObservedStartingState(String name, Long observedStart) {
+        if (!startingServersSince.remove(name, observedStart)) return;
+        startInitiators.remove(name);
+        startingServers.remove(name);
+    }
+
     private void scheduleStartingServersSweep() {
         final int sweepIntervalSeconds = 60; // run every 60 seconds
         Runnable sweep = new Runnable() {
@@ -744,37 +751,32 @@ public class VelocityPteroPower {
                     long now = System.currentTimeMillis();
                     var namesSnapshot = Set.copyOf(startingServers);
                     for (String name : namesSnapshot) {
+                        Long observedStart = startingServersSince.get(name);
+                        if (observedStart == null) continue;
                         PteroServerInfo info = serverInfoMap.get(name);
                         if (info == null) {
                             // Not managed anymore; clean up
-                            startingServers.remove(name);
-                            startInitiators.remove(name);
-                            startingServersSince.remove(name);
+                            clearObservedStartingState(name, observedStart);
                             continue;
                         }
                         boolean online = rateLimitTracker.canMakeRequest() && apiClient.isServerOnline(name, info.getServerId());
                         if (online) {
                             filteredLogger.debug("Cleanup sweep: '{}' is online. Clearing 'starting' state.", name);
-                            startingServers.remove(name);
-                            startInitiators.remove(name);
-                            startingServersSince.remove(name);
+                            clearObservedStartingState(name, observedStart);
                             continue;
                         }
-                        long since = startingServersSince.getOrDefault(name, now);
+                        long since = observedStart;
                         long maxWaitSeconds = configurationManager.getStartupInitialCheckDelay()
                                 + configurationManager.resolveStartupTimeout(info)
                                 + 10L; // small buffer
                         // Do not clear while players are still waiting
-                        if (waitingPlayers.containsKey(name)
-                                && waitingPlayers.get(name) != null
-                                && !waitingPlayers.get(name).isEmpty()) {
+                        Set<UUID> waiting = waitingPlayers.get(name);
+                        if (waiting != null && !waiting.isEmpty()) {
                             continue;
                         }
                         if (now - since > maxWaitSeconds * 1000L) {
                             filteredLogger.warn("Cleanup sweep: '{}' exceeded max startup window ({}s). Clearing stuck state.", name, maxWaitSeconds);
-                            startingServers.remove(name);
-                            startInitiators.remove(name);
-                            startingServersSince.remove(name);
+                            clearObservedStartingState(name, observedStart);
                         }
                     }
                 } catch (Exception ex) {
