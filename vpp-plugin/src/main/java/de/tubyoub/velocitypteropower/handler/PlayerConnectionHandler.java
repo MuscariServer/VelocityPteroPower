@@ -498,7 +498,20 @@ public class PlayerConnectionHandler {
       return true;
     }
     if (player.isActive() && coordinator.isWaitingFor(player.getUniqueId(), serverName)) {
+      var entry = coordinator.find(player.getUniqueId()).orElse(null);
       scheduleDelayedConnect(player, serverName, serverInfo);
+      if (entry != null && entry.ticket().target().equalsIgnoreCase(serverName)) {
+        var ticket = entry.ticket();
+        proxyServer.getScheduler().buildTask(plugin, () -> {
+          if (!coordinator.expireEntry(ticket)) return;
+          if (proxyServer.getPlayer(player.getUniqueId()).orElse(null) != player
+              || coordinator.find(player.getUniqueId()).isPresent()) return;
+          removeWaitingPlayer(player.getUniqueId(), serverName);
+          if (player.isActive()) {
+            player.disconnect(Component.text("Virtual waiting entry timed out. Please reconnect."));
+          }
+        }).delay(30, TimeUnit.SECONDS).schedule();
+      }
       player.sendMessage(messagesManager.prefixed(MessageKey.CONNECT_SERVER_STARTING, "server", serverName));
     }
     return true;
