@@ -661,4 +661,51 @@ class PlayerConnectionScenariosTest {
         assertThat(plugin.getStartingServerGenerations()).containsEntry("survival", replacement);
         verify(api, never()).powerServer("srv-survival", PowerSignal.START);
     }
+
+    @Test
+    void staleCleanupForOneServerPreservesPersistentQueueForAnotherServer() throws Exception {
+        Player alice = player("Alice");
+        UUID playerId = alice.getUniqueId();
+        waiting.put("survival", ConcurrentHashMap.newKeySet());
+        waiting.put("creative", ConcurrentHashMap.newKeySet());
+        waiting.get("survival").add(playerId);
+        waiting.get("creative").add(playerId);
+        de.tubyoub.velocitypteropower.service.PersistentQueueService queue =
+                mock(de.tubyoub.velocitypteropower.service.PersistentQueueService.class);
+        when(queue.get(playerId)).thenReturn(
+                new de.tubyoub.velocitypteropower.service.PersistentQueueService.QueueEntry(
+                        "creative", System.currentTimeMillis()));
+        when(plugin.getPersistentQueueService()).thenReturn(queue);
+
+        Method remove = PlayerConnectionHandler.class.getDeclaredMethod(
+                "removeWaitingPlayer", UUID.class, String.class);
+        remove.setAccessible(true);
+        remove.invoke(handler(), playerId, "survival");
+
+        assertThat(waiting.get("survival")).doesNotContain(playerId);
+        assertThat(waiting.get("creative")).contains(playerId);
+        verify(queue, never()).clear(playerId);
+    }
+
+    @Test
+    void cleanupForMatchingServerClearsItsPersistentQueue() throws Exception {
+        Player alice = player("Alice");
+        UUID playerId = alice.getUniqueId();
+        waiting.put("survival", ConcurrentHashMap.newKeySet());
+        waiting.get("survival").add(playerId);
+        de.tubyoub.velocitypteropower.service.PersistentQueueService queue =
+                mock(de.tubyoub.velocitypteropower.service.PersistentQueueService.class);
+        when(queue.get(playerId)).thenReturn(
+                new de.tubyoub.velocitypteropower.service.PersistentQueueService.QueueEntry(
+                        "survival", System.currentTimeMillis()));
+        when(plugin.getPersistentQueueService()).thenReturn(queue);
+
+        Method remove = PlayerConnectionHandler.class.getDeclaredMethod(
+                "removeWaitingPlayer", UUID.class, String.class);
+        remove.setAccessible(true);
+        remove.invoke(handler(), playerId, "survival");
+
+        assertThat(waiting.get("survival")).doesNotContain(playerId);
+        verify(queue).clear(playerId);
+    }
 }
