@@ -42,13 +42,18 @@ jobs:
           ref: a72ac522e7494f88089f2afa687f3e117c6ca440
           path: limboapi-source
           persist-credentials: false
+      - name: Resolve pinned LimboAPI cache keys
+        id: limbo-cache-keys
+        working-directory: limboapi-source
+        run: |
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Cache Gradle dependencies
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
-          key: gradle-${{ runner.os }}-jdk25-${{ hashFiles('limboapi-source/gradle/wrapper/gradle-wrapper.properties', 'limboapi-source/**/*.gradle', 'limboapi-source/**/*.gradle.kts', 'limboapi-source/gradle/**', 'limboapi-source/gradle.properties') }}
+          key: gradle-${{ runner.os }}-jdk25-${{ steps.limbo-cache-keys.outputs.revision }}
           restore-keys: |
             gradle-${{ runner.os }}-jdk25-
       - name: Cache generated Minecraft compatibility data
@@ -56,7 +61,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: limboapi-source/plugin/build/minecraft
-          key: limbo-minecraft-a72ac522e7494f88089f2afa687f3e117c6ca440-${{ hashFiles('limboapi-source/plugin/build.gradle', 'limboapi-source/plugin/src/**', 'limboapi-source/**/*.gradle', 'limboapi-source/**/*.gradle.kts', 'limboapi-source/gradle/**', 'limboapi-source/gradle.properties', 'limboapi-source/settings.gradle*') }}
+          key: limbo-minecraft-${{ steps.limbo-cache-keys.outputs.revision }}
       - name: Build pinned LimboAPI dependency
         working-directory: limboapi-source
         run: |
