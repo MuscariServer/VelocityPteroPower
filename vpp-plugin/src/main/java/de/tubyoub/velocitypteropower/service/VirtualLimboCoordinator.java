@@ -23,13 +23,11 @@ public final class VirtualLimboCoordinator {
 
     private boolean closed;
 
-    public boolean enter(Player player, String target, Consumer<Throwable> failure) {
-        java.util.Optional<VirtualLimboSessions.Ticket> reserved;
-        synchronized (this) {
-            if (closed) return false;
-            reserved = sessions.reserve(player.getUniqueId(), target);
-            reserved.ifPresent(ticket -> owners.put(ticket, player));
-        }
+    public synchronized boolean enter(Player player, String target, Consumer<Throwable> failure) {
+        // Serialize provider entry submission with the shutdown transition.
+        if (closed) return false;
+        var reserved = sessions.reserve(player.getUniqueId(), target);
+        reserved.ifPresent(ticket -> owners.put(ticket, player));
         if (reserved.isEmpty()) return false;
         var ticket = reserved.get();
         try {
@@ -82,8 +80,8 @@ public final class VirtualLimboCoordinator {
         return transferSession(find(player).orElse(null), target);
     }
 
-    private boolean transferSession(VirtualLimboSessions.Session current, RegisteredServer target) {
-        if (current == null || !current.ticket().target().equalsIgnoreCase(target.getServerInfo().getName())) {
+    private synchronized boolean transferSession(VirtualLimboSessions.Session current, RegisteredServer target) {
+        if (closed || current == null || !current.ticket().target().equalsIgnoreCase(target.getServerInfo().getName())) {
             return false;
         }
         var ticket = current.ticket();
