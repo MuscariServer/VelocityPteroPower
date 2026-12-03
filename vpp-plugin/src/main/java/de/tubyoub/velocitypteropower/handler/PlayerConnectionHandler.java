@@ -647,13 +647,13 @@ public class PlayerConnectionHandler {
       logger.info("Previous start of '{}' was abandoned (panel reports offline). Starting again.", serverName);
       startingServers.remove(serverName);
     }
-    if (!startingServers.contains(serverName)) {
+    // Claim the start atomically, including against the capacity watcher.
+    if (startingServers.add(serverName)) {
       logger.info(
           "Attempting to start server '{}' ({}) for player {}",
           serverName,
           serverId,
           player.getUsername());
-      startingServers.add(serverName);
       startInitiators.putIfAbsent(serverName, player.getUniqueId());
       plugin.getStartingServersSince().put(serverName, System.currentTimeMillis());
       playerCooldowns.put(player.getUniqueId(), System.currentTimeMillis());
