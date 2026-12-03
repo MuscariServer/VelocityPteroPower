@@ -42,6 +42,7 @@ class PlayerConnectionHandlerTest {
     private Map<String, Set<UUID>> waiting;
     private Map<String, Long> since;
     private Map<String, UUID> initiators;
+    private Map<String, UUID> generations;
     private PlayerConnectionHandler handler;
     private Method handleTimeout;
 
@@ -54,6 +55,7 @@ class PlayerConnectionHandlerTest {
         waiting = new ConcurrentHashMap<>();
         since = new ConcurrentHashMap<>();
         initiators = new ConcurrentHashMap<>();
+        generations = new ConcurrentHashMap<>();
 
         when(plugin.getFilteredLogger()).thenReturn(mock(FilteredComponentLogger.class));
         when(plugin.getConfigurationManager()).thenReturn(config);
@@ -67,6 +69,7 @@ class PlayerConnectionHandlerTest {
         when(plugin.getPlayerCooldowns()).thenReturn(new ConcurrentHashMap<>());
         when(plugin.getStartInitiators()).thenReturn(initiators);
         when(plugin.getStartingServersSince()).thenReturn(since);
+        when(plugin.getStartingServerGenerations()).thenReturn(generations);
         when(config.resolveStartupTimeout(any())).thenReturn(90);
         when(proxy.getPlayer(any(UUID.class))).thenReturn(Optional.empty());
 
@@ -164,5 +167,25 @@ class PlayerConnectionHandlerTest {
         assertThat(claimed).isFalse();
         assertThat(since).containsEntry("survival", 123L);
         assertThat(initiators).containsEntry("survival", original);
+    }
+
+    @Test
+    void reclaimedStartupHasDifferentGeneration() throws Exception {
+        Method claim = PlayerConnectionHandler.class.getDeclaredMethod(
+                "claimStartingState", String.class, UUID.class);
+        Method release = PlayerConnectionHandler.class.getDeclaredMethod(
+                "releaseStartingState", String.class);
+        claim.setAccessible(true);
+        release.setAccessible(true);
+        UUID player = UUID.randomUUID();
+        assertThat((Boolean) claim.invoke(handler, "survival", player)).isTrue();
+        UUID first = generations.get("survival");
+        assertThat(first).isNotNull();
+        assertThat((Boolean) claim.invoke(handler, "survival", player)).isFalse();
+        assertThat(generations).containsEntry("survival", first);
+        release.invoke(handler, "survival");
+        assertThat(generations).doesNotContainKey("survival");
+        assertThat((Boolean) claim.invoke(handler, "survival", player)).isTrue();
+        assertThat(generations.get("survival")).isNotNull().isNotEqualTo(first);
     }
 }
