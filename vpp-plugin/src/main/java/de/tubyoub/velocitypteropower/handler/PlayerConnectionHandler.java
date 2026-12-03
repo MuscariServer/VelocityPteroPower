@@ -1353,6 +1353,32 @@ public class PlayerConnectionHandler {
 
     RegisteredServer targetServer = serverOpt.get();
 
+    // Permissions may have changed while the backend was starting.
+    var maintenance = plugin.getMaintenanceCoordinator();
+    var whitelist = plugin.getWhitelistManager();
+    boolean maintenanceBlocked = maintenance != null && maintenance.isBlocked(player, serverName);
+    boolean whitelistBlocked = whitelist != null
+        && !whitelist.isPlayerWhitelisted(serverName, player.getUsername());
+    if (maintenanceBlocked || whitelistBlocked) {
+      if (!pendingConnects.remove(player.getUniqueId(), pending)) return;
+      pending.cancelled = true;
+      autoConnectTargets.remove(player.getUniqueId(), serverName);
+      removeWaitingPlayer(player.getUniqueId(), serverName);
+      if (player.isActive()) {
+        player.sendMessage(maintenanceBlocked
+            ? messagesManager.prefixed(MessageKey.CONNECT_MAINTENANCE_BLOCKED, "detail", "")
+            : messagesManager.prefixed(MessageKey.CONNECT_NOT_WHITELISTED));
+      }
+      var holding = virtualLimbo;
+      if (holding != null) {
+        var session = holding.find(player).orElse(null);
+        if (session != null && session.ticket().target().equalsIgnoreCase(serverName)) {
+          holding.cancel(session.ticket());
+        }
+      }
+      return;
+    }
+
     // Virtual players have no current backend; use the gateway rather than
     // the ordinary Velocity connection path. Completion is confirmed separately.
     var coordinator = virtualLimbo;
