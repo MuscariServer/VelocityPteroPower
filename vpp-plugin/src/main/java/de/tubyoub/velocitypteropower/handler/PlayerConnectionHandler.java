@@ -466,7 +466,8 @@ public class PlayerConnectionHandler {
       String serverName, PteroServerInfo serverInfo) {
     var coordinator = virtualLimbo;
     boolean initial = isInitialVirtualHoldingEligible(event, player);
-    boolean switching = configurationManager.isSendToLimboOnStart()
+    // Virtual waiting is independent of the physical holding-server setting.
+    boolean switching = configurationManager.isVirtualLimboEnabled()
         && event.getPreviousServer() != null && player.isActive()
         && player.getCurrentServer().isPresent()
         && player.getProtocolState() == ProtocolState.PLAY;
