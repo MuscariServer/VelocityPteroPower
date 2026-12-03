@@ -118,6 +118,11 @@ public class ConfigurationManager {
     private int balancerStartFailureCooldownSeconds;
     private boolean sendToLimboOnStart;
     private boolean virtualLimboEnabled;
+    private boolean virtualLimboInitialLoginEnabled;
+
+    public boolean isVirtualLimboInitialLoginEnabled() {
+        return virtualLimboEnabled && virtualLimboInitialLoginEnabled;
+    }
 
     public boolean isVirtualLimboEnabled() { return virtualLimboEnabled; }
     private ForcedHostOfflineBehavior forcedHostOfflineBehavior = ForcedHostOfflineBehavior.DISCONNECT;
@@ -258,6 +263,7 @@ public class ConfigurationManager {
             // Lobby/Limbo balancer section (all optional, sensible defaults)
             Section virtualLimbo = config.getSection("virtualLimbo");
             virtualLimboEnabled = virtualLimbo != null && virtualLimbo.getBoolean("enabled", false);
+            virtualLimboInitialLoginEnabled = virtualLimbo != null && virtualLimbo.getBoolean("initialLoginEnabled", false);
             Section lb = config.getSection("lobbyBalancer");
             if (lb != null) {
                 balancerLobbies = lb.getStringList("lobbies");
