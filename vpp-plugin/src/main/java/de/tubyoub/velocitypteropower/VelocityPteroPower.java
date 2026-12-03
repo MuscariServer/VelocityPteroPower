@@ -80,6 +80,7 @@ public class VelocityPteroPower {
     private final Map<String, UUID> startInitiators = new ConcurrentHashMap<>();
     // Track when a server was marked as starting, for periodic cleanup
     private final Map<String, Long> startingServersSince = new ConcurrentHashMap<>();
+    private final Map<String, UUID> startingServerGenerations = new ConcurrentHashMap<>();
 
     // bStats metrics instance and counters
     private Metrics metrics;
@@ -736,15 +737,20 @@ public class VelocityPteroPower {
         return startingServersSince;
     }
 
+    public Map<String, UUID> getStartingServerGenerations() {
+        return startingServerGenerations;
+    }
+
     /** Ignore sweep observations whose recorded start has already been replaced. */
-    private void clearObservedStartingState(String name, Long observedStart, boolean requireEmptyQueue) {
+    private void clearObservedStartingState(String name, UUID observedGeneration, boolean requireEmptyQueue) {
         synchronized (startingServers) {
             if (!startingServers.contains(name)) return;
             if (requireEmptyQueue) {
                 Set<UUID> waiting = waitingPlayers.get(name);
                 if (waiting != null && !waiting.isEmpty()) return;
             }
-            if (!startingServersSince.remove(name, observedStart)) return;
+            if (!startingServerGenerations.remove(name, observedGeneration)) return;
+            startingServersSince.remove(name);
             startInitiators.remove(name);
             startingServers.remove(name);
         }
@@ -759,21 +765,23 @@ public class VelocityPteroPower {
                     var namesSnapshot = Set.copyOf(startingServers);
                     for (String name : namesSnapshot) {
                         Long observedStart;
+                        UUID observedGeneration;
                         synchronized (startingServers) {
                             if (!startingServers.contains(name)) continue;
                             observedStart = startingServersSince.get(name);
+                            observedGeneration = startingServerGenerations.get(name);
                         }
-                        if (observedStart == null) continue;
+                        if (observedStart == null || observedGeneration == null) continue;
                         PteroServerInfo info = serverInfoMap.get(name);
                         if (info == null) {
                             // Not managed anymore; clean up
-                            clearObservedStartingState(name, observedStart, false);
+                            clearObservedStartingState(name, observedGeneration, false);
                             continue;
                         }
                         boolean online = rateLimitTracker.canMakeRequest() && apiClient.isServerOnline(name, info.getServerId());
                         if (online) {
                             filteredLogger.debug("Cleanup sweep: '{}' is online. Clearing 'starting' state.", name);
-                            clearObservedStartingState(name, observedStart, false);
+                            clearObservedStartingState(name, observedGeneration, false);
                             continue;
                         }
                         long since = observedStart;
@@ -787,7 +795,7 @@ public class VelocityPteroPower {
                         }
                         if (now - since > maxWaitSeconds * 1000L) {
                             filteredLogger.warn("Cleanup sweep: '{}' exceeded max startup window ({}s). Clearing stuck state.", name, maxWaitSeconds);
-                            clearObservedStartingState(name, observedStart, true);
+                            clearObservedStartingState(name, observedGeneration, true);
                         }
                     }
                 } catch (Exception ex) {
