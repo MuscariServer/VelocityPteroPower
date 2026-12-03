@@ -3,6 +3,9 @@ package de.tubyoub.velocitypteropower.service;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 import java.util.Objects;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -22,6 +25,19 @@ public final class VirtualLimboCoordinator {
             new ConcurrentHashMap<>();
 
     private boolean closed;
+    // Weak identity tracking avoids retaining handles from completed sessions.
+    private final List<WeakReference<VirtualLimboGateway.Session>> closedHandles = new ArrayList<>();
+
+    private void closeOnce(VirtualLimboGateway.Session handle) {
+        synchronized (closedHandles) {
+            closedHandles.removeIf(ref -> ref.get() == null);
+            for (var ref : closedHandles) {
+                if (ref.get() == handle) return;
+            }
+            closedHandles.add(new WeakReference<>(handle));
+        }
+        handle.close();
+    }
 
     public synchronized boolean enter(Player player, String target, Consumer<Throwable> failure) {
         // Serialize provider entry submission with the shutdown transition.
@@ -42,7 +58,7 @@ public final class VirtualLimboCoordinator {
                         // a new resource and must not close the active session.
                         if (handles.get(ticket) == handle) return;
                     }
-                    handle.close();
+                    closeOnce(handle);
                 }
 
                 @Override public void onExit() {
@@ -125,7 +141,7 @@ public final class VirtualLimboCoordinator {
         if (!sessions.expireEntry(ticket)) return false;
         owners.remove(ticket);
         var handle = handles.remove(ticket);
-        if (handle != null) handle.close();
+        if (handle != null) closeOnce(handle);
         return true;
     }
 
@@ -148,7 +164,7 @@ public final class VirtualLimboCoordinator {
             owners.remove(session.ticket());
             var handle = handles.remove(session.ticket());
             if (handle != null) {
-                try { handle.close(); }
+                try { closeOnce(handle); }
                 catch (RuntimeException failure) {
                     if (first == null) first = failure;
                 }
@@ -165,7 +181,7 @@ public final class VirtualLimboCoordinator {
         if (!sessions.cancel(ticket)) return false;
         owners.remove(ticket);
         var handle = handles.remove(ticket);
-        if (handle != null) handle.close();
+        if (handle != null) closeOnce(handle);
         return true;
     }
 }
