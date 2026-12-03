@@ -57,8 +57,11 @@ public final class VirtualLimboCoordinator {
                         // A duplicate notification for the registered handle is not
                         // a new resource and must not close the active session.
                         if (handles.get(ticket) == handle) return;
+                        // Closing a provider handle may disconnect the entire Player.
+                        // Never close a stale handle against a replacement on that same connection.
+                        if (find(player).isPresent()) return;
+                        closeOnce(handle);
                     }
-                    closeOnce(handle);
                 }
 
                 @Override public void onExit() {
