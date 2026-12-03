@@ -441,9 +441,7 @@ public class PlayerConnectionHandler {
         event.setResult(ServerPreConnectEvent.ServerResult.denied());
         return;
       }
-      startingServers.remove(serverName);
-      startInitiators.remove(serverName);
-      plugin.getStartingServersSince().remove(serverName);
+      releaseStartingState(serverName);
       joinedSinceColdStart.add(serverName);
       logger.debug("Server {} is online. Allowing connection for {}.", serverName, player.getUsername());
       return;
@@ -643,9 +641,8 @@ public class PlayerConnectionHandler {
       }
     }
 
-    if (startingServers.contains(serverName) && isStaleStart(serverName, serverId)) {
+    if (releaseStaleStartingState(serverName, serverId)) {
       logger.info("Previous start of '{}' was abandoned (panel reports offline). Starting again.", serverName);
-      startingServers.remove(serverName);
     }
     // Claim the start atomically, including against the capacity watcher.
     if (claimStartingState(serverName, player.getUniqueId())) {
@@ -907,10 +904,8 @@ public class PlayerConnectionHandler {
                 }
 
                 // A start stopped from outside (panel/admin) leaves a stale 'starting' flag
-                if (startingServers.contains(targetServerName)
-                    && isStaleStart(targetServerName, targetServerInfo.getServerId())) {
+                if (releaseStaleStartingState(targetServerName, targetServerInfo.getServerId())) {
                   logger.info("Start of '{}' was abandoned (panel reports offline). Retrying for waiters.", targetServerName);
-                  startingServers.remove(targetServerName);
                 }
                 // Capacity-queued: try to send START once a slot is available
                 if (!startingServers.contains(targetServerName)
@@ -1048,9 +1043,7 @@ public class PlayerConnectionHandler {
       // Explicit timeout cancellation retains the original CANCEL policy.
       waitingPlayers.computeIfPresent(targetServerName, (name, current) -> {
         if (current != waiting || !current.isEmpty()) return current;
-        startInitiators.remove(name);
-        plugin.getStartingServersSince().remove(name);
-        startingServers.remove(name);
+        releaseStartingState(name);
         return null;
       });
     }
@@ -1060,6 +1053,22 @@ public class PlayerConnectionHandler {
    * True when a START was sent a while ago but live panel state (WebSocket cache) says the
    * server is offline again — e.g. stopped from the panel mid-boot.
    */
+  private void releaseStartingState(String serverName) {
+    synchronized (startingServers) {
+      startInitiators.remove(serverName);
+      plugin.getStartingServersSince().remove(serverName);
+      startingServers.remove(serverName);
+    }
+  }
+
+  private boolean releaseStaleStartingState(String serverName, String serverId) {
+    synchronized (startingServers) {
+      if (!startingServers.contains(serverName) || !isStaleStart(serverName, serverId)) return false;
+      releaseStartingState(serverName);
+      return true;
+    }
+  }
+
   private boolean isStaleStart(String serverName, String serverId) {
     Long since = plugin.getStartingServersSince().get(serverName);
     long graceMs = Math.max(10, configurationManager.getStartupInitialCheckDelay()) * 1000L;
@@ -1611,10 +1620,10 @@ public class PlayerConnectionHandler {
                         messagesManager.raw(MessageKey.SERVER_IDLE_SHUTDOWN)
                             .replace("<server>", serverName));
                     apiClient.powerServer(serverId, PowerSignal.STOP);
-                    startingServers.remove(serverName);
+                    releaseStartingState(serverName);
                   } else if (!apiClient.isServerEmpty(serverName)) {
                     logger.debug("Initial idle check for {}: Players present. Cancelling idle shutdown task.", serverName);
-                    startingServers.remove(serverName);
+                    releaseStartingState(serverName);
                   } else {
                     reschedule();
                   }
