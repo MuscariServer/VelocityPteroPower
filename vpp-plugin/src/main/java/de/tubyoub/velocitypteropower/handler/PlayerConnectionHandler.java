@@ -1044,10 +1044,17 @@ public class PlayerConnectionHandler {
     settlingServers.remove(targetServerName);
     if (configurationManager.getStartupTimeoutPolicy()
         == ConfigurationManager.StartupTimeoutPolicy.KEEP_STARTING) {
-      waitingPlayers.remove(targetServerName);
+      waitingPlayers.remove(targetServerName, waiting);
       // leave startingServers so players can re-queue without a full cold start
     } else {
-      clearStartingStateIfEmpty(targetServerName);
+      // Explicit timeout cancellation retains the original CANCEL policy.
+      waitingPlayers.computeIfPresent(targetServerName, (name, current) -> {
+        if (current != waiting || !current.isEmpty()) return current;
+        startInitiators.remove(name);
+        plugin.getStartingServersSince().remove(name);
+        startingServers.remove(name);
+        return null;
+      });
     }
   }
 
