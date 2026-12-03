@@ -153,4 +153,67 @@ class VirtualLimboCoordinatorTest {
         assertThrows(IllegalStateException.class, () -> coordinator.transfer(id, target));
         assertTrue(coordinator.find(id).isEmpty());
     }
+
+    @Test void onlyExactPlayerOwnsSessionAndCanTransfer() {
+        Player other = mock(Player.class);
+        when(other.getUniqueId()).thenReturn(id);
+        enter();
+        listener.onReady(handle);
+        assertTrue(coordinator.find(player).isPresent());
+        assertTrue(coordinator.find(other).isEmpty());
+        assertFalse(coordinator.transfer(other, target));
+        verify(handle, never()).transfer(target);
+        assertTrue(coordinator.transfer(player, target));
+        verify(handle).transfer(target);
+        var ticket = coordinator.find(player).orElseThrow().ticket();
+        assertTrue(coordinator.confirm(ticket, "sv02"));
+        assertTrue(coordinator.find(player).isEmpty());
+    }
+
+    @Test void staleCallbacksCannotRemoveReplacementOwnedByDifferentPlayer() {
+        Player replacement = mock(Player.class);
+        when(replacement.getUniqueId()).thenReturn(id);
+        enter();
+        var old = listener;
+        var oldTicket = coordinator.find(player).orElseThrow().ticket();
+        assertTrue(coordinator.cancel(oldTicket));
+        assertTrue(coordinator.enter(replacement, "sv02", failure -> fail(failure)));
+        var newTicket = coordinator.find(replacement).orElseThrow().ticket();
+        old.onExit();
+        old.onFailure(new IllegalStateException("stale failure"));
+        old.onReady(handle);
+        verify(handle).close();
+        assertFalse(coordinator.cancel(oldTicket));
+        assertFalse(coordinator.expireEntry(oldTicket));
+        assertFalse(coordinator.expireTransfer(oldTicket));
+        assertFalse(coordinator.confirm(oldTicket, "sv02"));
+        assertTrue(coordinator.find(player).isEmpty());
+        assertEquals(newTicket, coordinator.find(replacement).orElseThrow().ticket());
+    }
+
+    @Test void entryTimeoutAllowsNewOwner() {
+        Player replacement = mock(Player.class);
+        when(replacement.getUniqueId()).thenReturn(id);
+        enter();
+        var ticket = coordinator.find(player).orElseThrow().ticket();
+        assertTrue(coordinator.expireEntry(ticket));
+        assertTrue(coordinator.find(player).isEmpty());
+        assertTrue(coordinator.enter(replacement, "sv02", failure -> fail(failure)));
+        assertTrue(coordinator.find(replacement).isPresent());
+        assertTrue(coordinator.find(player).isEmpty());
+    }
+
+    @Test void transferTimeoutAllowsNewOwner() {
+        Player replacement = mock(Player.class);
+        when(replacement.getUniqueId()).thenReturn(id);
+        enter();
+        listener.onReady(handle);
+        assertTrue(coordinator.transfer(player, target));
+        var ticket = coordinator.find(player).orElseThrow().ticket();
+        assertTrue(coordinator.expireTransfer(ticket));
+        assertTrue(coordinator.enter(replacement, "sv02", failure -> fail(failure)));
+        assertTrue(coordinator.find(player).isEmpty());
+        assertTrue(coordinator.find(replacement).isPresent());
+        assertFalse(coordinator.transfer(player, target));
+    }
 }
