@@ -1182,6 +1182,7 @@ public class PlayerConnectionHandler {
     var coordinator = virtualLimbo;
     if (coordinator == null) return;
     Player player = event.getPlayer();
+    if (!player.isActive() || proxyServer.getPlayer(player.getUniqueId()).orElse(null) != player) return;
     var session = coordinator.find(player.getUniqueId()).orElse(null);
     if (session == null) return;
     var current = player.getCurrentServer().orElse(null);
@@ -1204,6 +1205,8 @@ public class PlayerConnectionHandler {
   }
 
   private void connectPlayerToServer(Player player, String serverName, boolean fromStartupWait) {
+    Player registered = proxyServer.getPlayer(player.getUniqueId()).orElse(null);
+    if (registered != null && registered != player) return;
     if (!player.isActive()) {
       cancelPendingConnect(player.getUniqueId());
       return;
