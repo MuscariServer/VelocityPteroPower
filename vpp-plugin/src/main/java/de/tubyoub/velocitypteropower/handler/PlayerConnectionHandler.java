@@ -45,13 +45,15 @@ public class PlayerConnectionHandler {
 
   private static final class PendingConnect {
     final String serverName;
+    final Player owner;
     int retryCount;
     volatile boolean cancelled;
     final long transferStartedAt;
     int softRequeueCount;
     final boolean fromStartupWait;
 
-    PendingConnect(String serverName, boolean fromStartupWait) {
+    PendingConnect(Player owner, String serverName, boolean fromStartupWait) {
+      this.owner = owner;
       this.serverName = serverName;
       this.fromStartupWait = fromStartupWait;
       this.transferStartedAt = System.currentTimeMillis();
@@ -391,10 +393,10 @@ public class PlayerConnectionHandler {
     // by alreadyManagingStart, playerStartCooldown, or consumed startPassword checks.
     PendingConnect activePending = pendingConnects.get(player.getUniqueId());
     boolean vppInitiated =
-        (activePending != null
-                && !activePending.cancelled
-                && activePending.serverName.equalsIgnoreCase(serverName))
-            || serverName.equals(autoConnectTargets.get(player.getUniqueId()));
+        activePending != null
+            && activePending.owner == player
+            && !activePending.cancelled
+            && activePending.serverName.equalsIgnoreCase(serverName);
     if (vppInitiated) {
       logger.debug(
           "Allowing VPP-initiated transfer for {} -> {}.",
@@ -1321,11 +1323,12 @@ public class PlayerConnectionHandler {
             player.getUniqueId(),
             (id, existing) -> {
               if (existing != null
+                  && existing.owner == player
                   && !existing.cancelled
                   && existing.serverName.equals(serverName)) {
                 return existing;
               }
-              return new PendingConnect(serverName, fromStartupWait);
+              return new PendingConnect(player, serverName, fromStartupWait);
             });
     if (pending.cancelled || !pending.serverName.equals(serverName)) {
       return;
