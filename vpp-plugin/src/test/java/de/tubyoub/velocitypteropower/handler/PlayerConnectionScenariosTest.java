@@ -624,4 +624,41 @@ class PlayerConnectionScenariosTest {
         handler().tryResumePersistentQueue(alice);
         assertThat(waiting).doesNotContainKey("survival");
     }
+
+    @Test
+    void obsoleteIdleCheckDoesNotStopReplacementStartup() {
+        when(config.getIdleStartShutdownTime()).thenReturn(45);
+        when(config.isSendToLimboOnStart()).thenReturn(false);
+        handler().onServerPreConnect(switchTo(player("Alice"), survival, lobby));
+        Task idleCheck = tasks.stream().filter(t -> t.delaySeconds() == 45).findFirst().orElseThrow();
+        UUID replacement = UUID.randomUUID();
+        plugin.getStartingServerGenerations().put("survival", replacement);
+        waiting.clear();
+        when(api.isServerOnline("survival", "srv-survival")).thenReturn(true);
+        when(api.isServerEmpty("survival")).thenReturn(true);
+
+        idleCheck.runnable().run();
+
+        verify(api, never()).powerServer("srv-survival", PowerSignal.STOP);
+        assertThat(starting).contains("survival");
+        assertThat(plugin.getStartingServerGenerations()).containsEntry("survival", replacement);
+    }
+
+    @Test
+    void onlineResponseCannotReleaseStartupClaimedDuringPanelQuery() {
+        UUID replacement = UUID.randomUUID();
+        when(api.isServerOnline("survival", "srv-survival")).thenAnswer(inv -> {
+            starting.add("survival");
+            plugin.getStartingServerGenerations().put("survival", replacement);
+            return true;
+        });
+        ServerPreConnectEvent event = switchTo(player("Alice"), survival, lobby);
+
+        handler().onServerPreConnect(event);
+
+        assertThat(event.getResult().isAllowed()).isFalse();
+        assertThat(starting).contains("survival");
+        assertThat(plugin.getStartingServerGenerations()).containsEntry("survival", replacement);
+        verify(api, never()).powerServer("srv-survival", PowerSignal.START);
+    }
 }
