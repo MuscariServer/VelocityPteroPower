@@ -18,6 +18,9 @@ public final class VirtualLimboCoordinator {
         this.gateway = Objects.requireNonNull(gateway);
     }
 
+    private final ConcurrentHashMap<VirtualLimboSessions.Ticket, Player> owners =
+            new ConcurrentHashMap<>();
+
     private boolean closed;
 
     public boolean enter(Player player, String target, Consumer<Throwable> failure) {
@@ -25,6 +28,7 @@ public final class VirtualLimboCoordinator {
         synchronized (this) {
             if (closed) return false;
             reserved = sessions.reserve(player.getUniqueId(), target);
+            reserved.ifPresent(ticket -> owners.put(ticket, player));
         }
         if (reserved.isEmpty()) return false;
         var ticket = reserved.get();
@@ -44,17 +48,23 @@ public final class VirtualLimboCoordinator {
                     // until backend confirmation or an externally enforced timeout.
                     sessions.find(ticket.playerId()).filter(s -> s.ticket().equals(ticket))
                             .filter(s -> s.state() != VirtualLimboSessions.State.TRANSFERRING)
-                            .ifPresent(s -> sessions.cancel(ticket));
+                            .ifPresent(s -> { if (sessions.cancel(ticket)) owners.remove(ticket); });
                 }
 
                 @Override public void onFailure(Throwable cause) {
                     handles.remove(ticket);
-                    if (sessions.cancel(ticket)) failure.accept(cause);
+                    if (sessions.cancel(ticket)) {
+                        owners.remove(ticket);
+                        failure.accept(cause);
+                    }
                 }
             });
         } catch (RuntimeException cause) {
             handles.remove(ticket);
-            if (sessions.cancel(ticket)) failure.accept(cause);
+            if (sessions.cancel(ticket)) {
+                        owners.remove(ticket);
+                        failure.accept(cause);
+                    }
         }
         return true;
     }
@@ -78,6 +88,7 @@ public final class VirtualLimboCoordinator {
         } catch (RuntimeException failure) {
             handles.remove(ticket);
             sessions.cancel(ticket);
+            owners.remove(ticket);
             throw failure;
         }
     }
@@ -85,7 +96,13 @@ public final class VirtualLimboCoordinator {
     public boolean confirm(VirtualLimboSessions.Ticket ticket, String target) {
         if (!sessions.completeTransfer(ticket, target)) return false;
         handles.remove(ticket);
+        owners.remove(ticket);
         return true;
+    }
+
+    public java.util.Optional<VirtualLimboSessions.Session> find(Player player) {
+        return sessions.find(player.getUniqueId())
+                .filter(session -> owners.get(session.ticket()) == player);
     }
 
     public java.util.Optional<VirtualLimboSessions.Session> find(UUID playerId) {
@@ -94,6 +111,7 @@ public final class VirtualLimboCoordinator {
 
     public boolean expireEntry(VirtualLimboSessions.Ticket ticket) {
         if (!sessions.expireEntry(ticket)) return false;
+        owners.remove(ticket);
         var handle = handles.remove(ticket);
         if (handle != null) handle.close();
         return true;
@@ -102,6 +120,7 @@ public final class VirtualLimboCoordinator {
     public boolean expireTransfer(VirtualLimboSessions.Ticket ticket) {
         if (!sessions.expireTransfer(ticket)) return false;
         handles.remove(ticket);
+        owners.remove(ticket);
         return true;
     }
 
@@ -114,6 +133,7 @@ public final class VirtualLimboCoordinator {
         }
         RuntimeException first = null;
         for (var session : detached.values()) {
+            owners.remove(session.ticket());
             var handle = handles.remove(session.ticket());
             if (handle != null) {
                 try { handle.close(); }
@@ -131,6 +151,7 @@ public final class VirtualLimboCoordinator {
 
     public boolean cancel(VirtualLimboSessions.Ticket ticket) {
         if (!sessions.cancel(ticket)) return false;
+        owners.remove(ticket);
         var handle = handles.remove(ticket);
         if (handle != null) handle.close();
         return true;
