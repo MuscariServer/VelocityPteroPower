@@ -25,7 +25,7 @@ Optional LimboAPI integration in VPP core; preserve all existing admission check
 VPP baseline e852f21 (0.9.6-beta); prior local baseline verify passed 92 tests. LimboAPI 1.2.0 with typed Gson map compatibility fix previously initialized on the test Velocity 4.3.2-SNAPSHOT. Actual login/transfer remains unverified. Existing modern forwarding compatibility is a separate prerequisite; if a backend cannot already accept the secure proxy connection, report that limitation rather than modify it. Panel API timeouts also need independent handling.
 
 ## Detailed integration plan
-The branch already contains VirtualLimboGateway, VirtualLimboSessions, VirtualLimboCoordinator and optional PlayerConnectionHandler hooks. Reuse these rather than introducing a second queue. No provider is wired in VelocityPteroPower yet.
+The branch already contains VirtualLimboGateway, VirtualLimboSessions, VirtualLimboCoordinator and optional PlayerConnectionHandler hooks. Reuse these rather than introducing a second queue. The optional provider is wired in VelocityPteroPower; runtime verification remains pending.
 
 | State | Entry condition | Exit condition |
 | --- | --- | --- |
@@ -36,7 +36,21 @@ The branch already contains VirtualLimboGateway, VirtualLimboSessions, VirtualLi
 Use ticket generation to reject stale callbacks. Keep the existing startup watcher as the owner of server power and queue scheduling. Do not count a transfer request as a successful join. Clear pending retries, persistent queue entries and virtual session handles on terminal outcomes. A provider must not close a newer session in response to a stale callback. Validate timeout and shutdown cleanup before enabling the provider.
 
 ### Initial connection
-The existing tryVirtualHolding hook requires a previous backend and PLAY state. It does not satisfy first-login waiting. Do not remove these guards or use LoginLimboRegisterEvent as an authentication bypass. Investigate a post-authentication entry point and preserve LoginEvent denial, permission setup, routing, whitelist, maintenance and start-password gates. Test initial login independently from backend-to-backend switching.
+The existing tryVirtualHolding hook requires a previous backend and PLAY state. Retain that path and introduce a separate, default-disabled initial-login eligibility path.
+
+Source investigation (LimboAPI pinned a72ac52 and Velocity dev/3.0.0, not yet verified against the deployed binary):
+- LoginTasksQueue runs PermissionsSetupEvent, LoginEvent and connection registration before PostLoginEvent and initial server selection. LoginLimboRegisterEvent precedes these checks and must not be used for admission.
+- AuthSessionHandler disconnects if PlayerChooseInitialServerEvent has no destination. ConnectedPlayer treats a denied ServerPreConnectEvent as CONNECTION_CANCELLED without an additional disconnect. Use the latter as the candidate entry point.
+- LimboImpl supports CONFIG-to-PLAY entry and LimboPlayerImpl supports transfer back through CONFIG for modern clients. Wait for onSpawn before transfer. LimboPlayer.disconnect() can reconnect to a previous backend; cancellation must not use it.
+
+Implementation requirements:
+1. Track successful post-login admission for the exact Player instance, clear on disconnect, and require no previous/current backend for initial entry. Allow PLAY for legacy clients and CONFIG for supported modern clients only; reject other states.
+2. Keep entry inside the existing managed offline-server path after routing, maintenance, whitelist, password, rate and capacity decisions. Respect pre-existing event denial and routing overrides; do not introduce a new admission bypass. Audit listener ordering and VPP-initiated transfer markers before enabling.
+3. Keep existing startup ownership and queue. Handle already-starting targets without duplicate power requests; do not change capacity queue policy implicitly. Virtual-only configuration must not depend on a physical holding server being configured.
+4. Bound ENTERING and TRANSFERRING, clear matching pending and persistent queue entries on terminal failure, and disconnect failed initial waiters explicitly. Protect cleanup by ticket and Player identity; a stale callback must not disconnect a newer session. Audit provider shutdown/entry races.
+5. Keep initial entry independently disabled by default until runtime validation. Test denied login, permissions, routing, whitelist, maintenance, password, rate/capacity limits, online targets, concurrent cold starts, disconnect and timeout, and successful transfer for each supported protocol. Verify unchanged backend forwarding separately.
+
+MCAM remains the sole idle shutdown owner (30 minutes); no changes to backend settings or MCAM are required by this design.
 
 ### Provider and rollout
 Use an optional LimboAPI adapter behind VirtualLimboGateway, disabled by default. Validate dependency presence and supported protocol at initialization; fail safely without changing existing backend configuration. Test the adapter and timeout paths with fake gateways before runtime tests. Preserve existing physical waiting behavior when disabled. Do not deploy or merge until CI and representative runtime tests pass.
