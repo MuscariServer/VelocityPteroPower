@@ -497,8 +497,9 @@ public class PlayerConnectionHandler {
       }
       return true;
     }
-    if (player.isActive() && coordinator.isWaitingFor(player.getUniqueId(), serverName)) {
-      var entry = coordinator.find(player.getUniqueId()).orElse(null);
+    if (player.isActive() && coordinator.find(player)
+        .map(s -> s.ticket().target().equalsIgnoreCase(serverName)).orElse(false)) {
+      var entry = coordinator.find(player).orElse(null);
       scheduleDelayedConnect(player, serverName, serverInfo);
       if (entry != null && entry.ticket().target().equalsIgnoreCase(serverName)) {
         var ticket = entry.ticket();
@@ -1183,7 +1184,7 @@ public class PlayerConnectionHandler {
     if (coordinator == null) return;
     Player player = event.getPlayer();
     if (!player.isActive() || proxyServer.getPlayer(player.getUniqueId()).orElse(null) != player) return;
-    var session = coordinator.find(player.getUniqueId()).orElse(null);
+    var session = coordinator.find(player).orElse(null);
     if (session == null) return;
     var current = player.getCurrentServer().orElse(null);
     if (current == null) return;
@@ -1248,7 +1249,8 @@ public class PlayerConnectionHandler {
     // the ordinary Velocity connection path. Completion is confirmed separately.
     var coordinator = virtualLimbo;
     if (coordinator != null) {
-      var virtualSession = coordinator.find(player.getUniqueId()).orElse(null);
+      var virtualSession = coordinator.find(player).orElse(null);
+      if (virtualSession == null && coordinator.find(player.getUniqueId()).isPresent()) return;
       if (virtualSession != null) {
         var ticket = virtualSession.ticket();
         if (!ticket.target().equalsIgnoreCase(serverName)) return;
@@ -1257,14 +1259,14 @@ public class PlayerConnectionHandler {
         if (virtualSession.state() ==
             de.tubyoub.velocitypteropower.service.VirtualLimboSessions.State.ENTERING) {
           proxyServer.getScheduler().buildTask(plugin, () -> {
-            if (coordinator.find(player.getUniqueId()).map(s -> s.ticket().equals(ticket)).orElse(false)) {
+            if (coordinator.find(player).map(s -> s.ticket().equals(ticket)).orElse(false)) {
               connectPlayerToServer(player, serverName, fromStartupWait);
             }
           }).delay(CONNECT_RETRY_DELAY_SECONDS, TimeUnit.SECONDS).schedule();
           return;
         }
         try {
-          if (coordinator.transfer(player.getUniqueId(), targetServer)) {
+          if (coordinator.transfer(player, targetServer)) {
             logger.info("Requested virtual holding transfer for {} to {}.", player.getUsername(), serverName);
             proxyServer.getScheduler().buildTask(plugin, () -> {
               if (!coordinator.expireTransfer(ticket)) return;
