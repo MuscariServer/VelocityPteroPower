@@ -482,10 +482,22 @@ public class PlayerConnectionHandler {
     event.setResult(ServerPreConnectEvent.ServerResult.denied());
     boolean accepted = coordinator.enter(player, serverName, failure -> {
       logger.warn("Virtual holding entry failed for {}: {}", player.getUsername(), failure.toString());
+      // Do not clean up a replacement connection's queue on a late callback.
+      if (proxyServer.getPlayer(player.getUniqueId()).orElse(null) != player
+          || coordinator.find(player.getUniqueId()).isPresent()) return;
       removeWaitingPlayer(player.getUniqueId(), serverName);
+      if (initial && player.isActive()) {
+        player.disconnect(Component.text("Virtual waiting could not be started. Please reconnect."));
+      }
     });
-    if (!accepted) return true;
-    if (coordinator.isWaitingFor(player.getUniqueId(), serverName)) {
+    if (!accepted) {
+      if (initial && player.isActive()
+          && coordinator.find(player.getUniqueId()).isEmpty()) {
+        player.disconnect(Component.text("Virtual waiting is unavailable. Please reconnect."));
+      }
+      return true;
+    }
+    if (player.isActive() && coordinator.isWaitingFor(player.getUniqueId(), serverName)) {
       scheduleDelayedConnect(player, serverName, serverInfo);
       player.sendMessage(messagesManager.prefixed(MessageKey.CONNECT_SERVER_STARTING, "server", serverName));
     }
