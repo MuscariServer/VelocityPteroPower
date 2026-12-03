@@ -242,7 +242,10 @@ lifecycle:
 
 # Experimental virtual waiting (requires the virtual-limbo build and LimboAPI).
 # Disabled by default. Restart the proxy after changing this setting.
-# Initial login is experimental and not yet wired; keep disabled pending runtime validation.
+# Initial login is experimental; keep disabled pending runtime validation.
+# Virtual-only deployments: set lobbyBalancer.lobbies and limbos to [],
+# sendToLimboOnStart to false and enableBuiltin to false if no physical balancing is needed.
+# Virtual waiting does not require sendToLimboOnStart.
 virtualLimbo:
   enabled: false
   initialLoginEnabled: false
@@ -317,7 +320,7 @@ lobbyBalancer:
   # default = 300
   scaleDownIdleSeconds: 300
 
-  # When a target server is starting, send players to a limbo (if available) and auto-queue them.
+  # Physical holding only: when a target server is starting, send players to a limbo (if available) and auto-queue them.
   # Falls back to a configured lobby when no limbo is reachable.
   # If false, players will stay on their current server (or be disconnected if coming from proxy) while queued.
   # default = true when lobbyBalancer.limbos is non-empty; otherwise false
