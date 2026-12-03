@@ -39,57 +39,66 @@ public final class VirtualLimboCoordinator {
         handle.close();
     }
 
-    public synchronized boolean enter(Player player, String target, Consumer<Throwable> failure) {
-        // Serialize provider entry submission with the shutdown transition.
-        if (closed) return false;
-        var reserved = sessions.reserve(player.getUniqueId(), target);
-        reserved.ifPresent(ticket -> owners.put(ticket, player));
-        if (reserved.isEmpty()) return false;
-        var ticket = reserved.get();
-        try {
-            gateway.enter(player, new VirtualLimboGateway.EntryListener() {
-                @Override public void onReady(VirtualLimboGateway.Session handle) {
-                    synchronized (VirtualLimboCoordinator.this) {
-                        if (!closed && sessions.markWaiting(ticket)) {
-                            handles.put(ticket, handle);
-                            return;
+    public boolean enter(Player player, String target, Consumer<Throwable> failure) {
+        // Defer synchronous failure notifications until the submission lock is released.
+        var deferredFailures = new ArrayList<Throwable>();
+        Consumer<Throwable> notifyFailure = cause -> {
+            if (Thread.holdsLock(this)) deferredFailures.add(cause);
+            else failure.accept(cause);
+        };
+        synchronized (this) {
+            // Serialize provider entry submission with the shutdown transition.
+            if (closed) return false;
+            var reserved = sessions.reserve(player.getUniqueId(), target);
+            reserved.ifPresent(ticket -> owners.put(ticket, player));
+            if (reserved.isEmpty()) return false;
+            var ticket = reserved.get();
+            try {
+                gateway.enter(player, new VirtualLimboGateway.EntryListener() {
+                    @Override public void onReady(VirtualLimboGateway.Session handle) {
+                        synchronized (VirtualLimboCoordinator.this) {
+                            if (!closed && sessions.markWaiting(ticket)) {
+                                handles.put(ticket, handle);
+                                return;
+                            }
+                            // A duplicate notification for the registered handle is not
+                            // a new resource and must not close the active session.
+                            if (handles.get(ticket) == handle) return;
+                            // Closing a provider handle may disconnect the entire Player.
+                            // Never close a stale handle against a replacement on that same connection.
+                            if (find(player).isPresent()) return;
+                            closeOnce(handle);
                         }
-                        // A duplicate notification for the registered handle is not
-                        // a new resource and must not close the active session.
-                        if (handles.get(ticket) == handle) return;
-                        // Closing a provider handle may disconnect the entire Player.
-                        // Never close a stale handle against a replacement on that same connection.
-                        if (find(player).isPresent()) return;
-                        closeOnce(handle);
                     }
-                }
 
-                @Override public void onExit() {
-                    synchronized (VirtualLimboCoordinator.this) {
-                        handles.remove(ticket);
-                        // Normal transfer exits limbo before backend confirmation.
-                        sessions.find(ticket.playerId()).filter(s -> s.ticket().equals(ticket))
-                                .filter(s -> s.state() != VirtualLimboSessions.State.TRANSFERRING)
-                                .ifPresent(s -> { if (sessions.cancel(ticket)) owners.remove(ticket); });
+                    @Override public void onExit() {
+                        synchronized (VirtualLimboCoordinator.this) {
+                            handles.remove(ticket);
+                            // Normal transfer exits limbo before backend confirmation.
+                            sessions.find(ticket.playerId()).filter(s -> s.ticket().equals(ticket))
+                                    .filter(s -> s.state() != VirtualLimboSessions.State.TRANSFERRING)
+                                    .ifPresent(s -> { if (sessions.cancel(ticket)) owners.remove(ticket); });
+                        }
                     }
-                }
 
-                @Override public void onFailure(Throwable cause) {
-                    synchronized (VirtualLimboCoordinator.this) {
-                        handles.remove(ticket);
-                        if (!sessions.cancel(ticket)) return;
-                        owners.remove(ticket);
+                    @Override public void onFailure(Throwable cause) {
+                        synchronized (VirtualLimboCoordinator.this) {
+                            handles.remove(ticket);
+                            if (!sessions.cancel(ticket)) return;
+                            owners.remove(ticket);
+                        }
+                        notifyFailure.accept(cause);
                     }
-                    failure.accept(cause);
-                }
-            });
-        } catch (RuntimeException cause) {
-            handles.remove(ticket);
-            if (sessions.cancel(ticket)) {
-                        owners.remove(ticket);
-                        failure.accept(cause);
-                    }
+                });
+            } catch (RuntimeException cause) {
+                handles.remove(ticket);
+                if (sessions.cancel(ticket)) {
+                            owners.remove(ticket);
+                            notifyFailure.accept(cause);
+                        }
+            }
         }
+        deferredFailures.forEach(failure);
         return true;
     }
 
