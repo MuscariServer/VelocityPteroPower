@@ -33,28 +33,35 @@ public final class VirtualLimboCoordinator {
         try {
             gateway.enter(player, new VirtualLimboGateway.EntryListener() {
                 @Override public void onReady(VirtualLimboGateway.Session handle) {
-                    handles.put(ticket, handle);
-                    if (!sessions.markWaiting(ticket)) {
-                        handles.remove(ticket, handle);
-                        handle.close();
+                    synchronized (VirtualLimboCoordinator.this) {
+                        if (!closed && sessions.markWaiting(ticket)) {
+                            handles.put(ticket, handle);
+                            return;
+                        }
+                        // A duplicate notification for the registered handle is not
+                        // a new resource and must not close the active session.
+                        if (handles.get(ticket) == handle) return;
                     }
+                    handle.close();
                 }
 
                 @Override public void onExit() {
-                    handles.remove(ticket);
-                    // LimboAPI also exits during normal transfer. Keep the ticket
-                    // until backend confirmation or an externally enforced timeout.
-                    sessions.find(ticket.playerId()).filter(s -> s.ticket().equals(ticket))
-                            .filter(s -> s.state() != VirtualLimboSessions.State.TRANSFERRING)
-                            .ifPresent(s -> { if (sessions.cancel(ticket)) owners.remove(ticket); });
+                    synchronized (VirtualLimboCoordinator.this) {
+                        handles.remove(ticket);
+                        // Normal transfer exits limbo before backend confirmation.
+                        sessions.find(ticket.playerId()).filter(s -> s.ticket().equals(ticket))
+                                .filter(s -> s.state() != VirtualLimboSessions.State.TRANSFERRING)
+                                .ifPresent(s -> { if (sessions.cancel(ticket)) owners.remove(ticket); });
+                    }
                 }
 
                 @Override public void onFailure(Throwable cause) {
-                    handles.remove(ticket);
-                    if (sessions.cancel(ticket)) {
+                    synchronized (VirtualLimboCoordinator.this) {
+                        handles.remove(ticket);
+                        if (!sessions.cancel(ticket)) return;
                         owners.remove(ticket);
-                        failure.accept(cause);
                     }
+                    failure.accept(cause);
                 }
             });
         } catch (RuntimeException cause) {
@@ -98,7 +105,7 @@ public final class VirtualLimboCoordinator {
         }
     }
 
-    public boolean confirm(VirtualLimboSessions.Ticket ticket, String target) {
+    public synchronized boolean confirm(VirtualLimboSessions.Ticket ticket, String target) {
         if (!sessions.completeTransfer(ticket, target)) return false;
         handles.remove(ticket);
         owners.remove(ticket);
@@ -114,7 +121,7 @@ public final class VirtualLimboCoordinator {
         return sessions.find(playerId);
     }
 
-    public boolean expireEntry(VirtualLimboSessions.Ticket ticket) {
+    public synchronized boolean expireEntry(VirtualLimboSessions.Ticket ticket) {
         if (!sessions.expireEntry(ticket)) return false;
         owners.remove(ticket);
         var handle = handles.remove(ticket);
@@ -122,7 +129,7 @@ public final class VirtualLimboCoordinator {
         return true;
     }
 
-    public boolean expireTransfer(VirtualLimboSessions.Ticket ticket) {
+    public synchronized boolean expireTransfer(VirtualLimboSessions.Ticket ticket) {
         if (!sessions.expireTransfer(ticket)) return false;
         handles.remove(ticket);
         owners.remove(ticket);
@@ -154,7 +161,7 @@ public final class VirtualLimboCoordinator {
         if (first != null) throw first;
     }
 
-    public boolean cancel(VirtualLimboSessions.Ticket ticket) {
+    public synchronized boolean cancel(VirtualLimboSessions.Ticket ticket) {
         if (!sessions.cancel(ticket)) return false;
         owners.remove(ticket);
         var handle = handles.remove(ticket);
