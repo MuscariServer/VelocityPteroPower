@@ -708,4 +708,56 @@ class PlayerConnectionScenariosTest {
         assertThat(waiting).doesNotContainKey("survival");
         verify(queue).clear(playerId);
     }
+
+    @Test
+    void queuedTransferRechecksWhitelistBeforeDispatch() throws Exception {
+        Player alice = player("Alice");
+        waiting.put("survival", ConcurrentHashMap.newKeySet());
+        waiting.get("survival").add(alice.getUniqueId());
+        when(plugin.getWhitelistManager().isPlayerWhitelisted("survival", "Alice")).thenReturn(false);
+
+        Method connect = PlayerConnectionHandler.class.getDeclaredMethod(
+                "connectPlayerToServer", Player.class, String.class, boolean.class);
+        connect.setAccessible(true);
+        connect.invoke(handler(), alice, "survival", true);
+
+        verify(alice, never()).createConnectionRequest(any(RegisteredServer.class));
+        assertThat(waiting).doesNotContainKey("survival");
+        assertThat(sentKeys).contains(MessageKey.CONNECT_NOT_WHITELISTED);
+    }
+
+    @Test
+    void queuedTransferRechecksMaintenanceBeforeDispatch() throws Exception {
+        Player alice = player("Alice");
+        waiting.put("survival", ConcurrentHashMap.newKeySet());
+        waiting.get("survival").add(alice.getUniqueId());
+        var maintenance = mock(de.tubyoub.velocitypteropower.service.MaintenanceCoordinator.class);
+        when(maintenance.isBlocked(alice, "survival")).thenReturn(true);
+        when(plugin.getMaintenanceCoordinator()).thenReturn(maintenance);
+
+        Method connect = PlayerConnectionHandler.class.getDeclaredMethod(
+                "connectPlayerToServer", Player.class, String.class, boolean.class);
+        connect.setAccessible(true);
+        connect.invoke(handler(), alice, "survival", true);
+
+        verify(alice, never()).createConnectionRequest(any(RegisteredServer.class));
+        assertThat(waiting).doesNotContainKey("survival");
+        assertThat(sentKeys).contains(MessageKey.CONNECT_MAINTENANCE_BLOCKED);
+    }
+
+    @Test
+    void stalePlayerCannotDispatchQueuedTransfer() throws Exception {
+        Player old = player("Alice");
+        Player replacement = player("Alice");
+        waiting.put("survival", ConcurrentHashMap.newKeySet());
+        waiting.get("survival").add(replacement.getUniqueId());
+
+        Method connect = PlayerConnectionHandler.class.getDeclaredMethod(
+                "connectPlayerToServer", Player.class, String.class, boolean.class);
+        connect.setAccessible(true);
+        connect.invoke(handler(), old, "survival", true);
+
+        verify(old, never()).createConnectionRequest(any(RegisteredServer.class));
+        assertThat(waiting.get("survival")).contains(replacement.getUniqueId());
+    }
 }
