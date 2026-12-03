@@ -258,4 +258,21 @@ class VirtualLimboCoordinatorTest {
         verify(handle, times(1)).close();
         verify(gateway, times(1)).dispose();
     }
+
+    @Test void staleReadyCannotDisconnectReplacementOnSamePlayer() {
+        enter();
+        var old = listener;
+        assertTrue(coordinator.expireEntry(coordinator.find(player).orElseThrow().ticket()));
+        enter();
+        var replacement = coordinator.find(player).orElseThrow().ticket();
+        var newHandle = mock(VirtualLimboGateway.Session.class);
+        old.onReady(handle);
+        verify(handle, never()).close();
+        listener.onReady(newHandle);
+        old.onReady(handle);
+        verify(handle, never()).close();
+        assertEquals(replacement, coordinator.find(player).orElseThrow().ticket());
+        assertTrue(coordinator.transfer(player, target));
+        verify(newHandle).transfer(target);
+    }
 }
