@@ -21,6 +21,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -34,6 +41,7 @@ class PlayerConnectionHandlerTest {
     private Set<String> starting;
     private Map<String, Set<UUID>> waiting;
     private Map<String, Long> since;
+    private Map<String, UUID> initiators;
     private PlayerConnectionHandler handler;
     private Method handleTimeout;
 
@@ -45,7 +53,7 @@ class PlayerConnectionHandlerTest {
         starting = ConcurrentHashMap.newKeySet();
         waiting = new ConcurrentHashMap<>();
         since = new ConcurrentHashMap<>();
-        Map<String, UUID> initiators = new ConcurrentHashMap<>();
+        initiators = new ConcurrentHashMap<>();
 
         when(plugin.getFilteredLogger()).thenReturn(mock(FilteredComponentLogger.class));
         when(plugin.getConfigurationManager()).thenReturn(config);
@@ -98,5 +106,63 @@ class PlayerConnectionHandlerTest {
         assertThat(starting).contains("survival");
         assertThat(waiting).doesNotContainKey("survival");
         assertThat(queued).isEmpty();
+    }
+
+    @Test
+    void concurrentStartClaimsOnlyAllowOneInitiator() throws Exception {
+        Method claim = PlayerConnectionHandler.class.getDeclaredMethod(
+                "claimStartingState", String.class, UUID.class);
+        claim.setAccessible(true);
+        int contenders = 12;
+        ExecutorService pool = Executors.newFixedThreadPool(contenders);
+        CountDownLatch ready = new CountDownLatch(contenders);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<Boolean>> results = new ArrayList<>();
+        List<UUID> playerIds = new ArrayList<>();
+        try {
+            for (int i = 0; i < contenders; i++) {
+                UUID playerId = UUID.randomUUID();
+                playerIds.add(playerId);
+                results.add(pool.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("start gate timed out");
+                    }
+                    return (Boolean) claim.invoke(handler, "survival", playerId);
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            long winners = 0;
+            for (Future<Boolean> result : results) {
+                if (result.get(5, TimeUnit.SECONDS)) winners++;
+            }
+            assertThat(winners).isEqualTo(1);
+            assertThat(starting).containsExactly("survival");
+            assertThat(since).containsKey("survival");
+            assertThat(initiators).containsKey("survival");
+            assertThat(playerIds).contains(initiators.get("survival"));
+        } finally {
+            start.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void failedStartClaimDoesNotOverwriteExistingMetadata() throws Exception {
+        Method claim = PlayerConnectionHandler.class.getDeclaredMethod(
+                "claimStartingState", String.class, UUID.class);
+        claim.setAccessible(true);
+        UUID original = UUID.randomUUID();
+        UUID contender = UUID.randomUUID();
+        starting.add("survival");
+        since.put("survival", 123L);
+        initiators.put("survival", original);
+
+        boolean claimed = (Boolean) claim.invoke(handler, "survival", contender);
+
+        assertThat(claimed).isFalse();
+        assertThat(since).containsEntry("survival", 123L);
+        assertThat(initiators).containsEntry("survival", original);
     }
 }
