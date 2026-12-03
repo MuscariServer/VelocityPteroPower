@@ -258,6 +258,14 @@ public class PlayerConnectionHandler {
     RegisteredServer targetServer = event.getOriginalServer();
     String serverName = targetServer.getServerInfo().getName();
 
+    // Experimental initial waiting must respect an earlier listener's denial or reroute.
+    if (configurationManager.isVirtualLimboInitialLoginEnabled()
+        && event.getPreviousServer() == null
+        && (!event.getResult().isAllowed()
+            || event.getResult().getServer().filter(targetServer::equals).isEmpty())) {
+      return;
+    }
+
     // Public API: allow addons to intercept and reroute/cancel before any internal logic
     try {
       var api = VPPApiProvider.get();
@@ -457,10 +465,12 @@ public class PlayerConnectionHandler {
   private boolean tryVirtualHolding(ServerPreConnectEvent event, Player player,
       String serverName, PteroServerInfo serverInfo) {
     var coordinator = virtualLimbo;
-    if (coordinator == null || !configurationManager.isSendToLimboOnStart()
-        || event.getPreviousServer() == null || !player.isActive()
-        || player.getCurrentServer().isEmpty()
-        || player.getProtocolState() != ProtocolState.PLAY) {
+    boolean initial = isInitialVirtualHoldingEligible(event, player);
+    boolean switching = configurationManager.isSendToLimboOnStart()
+        && event.getPreviousServer() != null && player.isActive()
+        && player.getCurrentServer().isPresent()
+        && player.getProtocolState() == ProtocolState.PLAY;
+    if (coordinator == null || (!initial && !switching)) {
       return false;
     }
     // Do not replace an existing virtual session with a second one.
