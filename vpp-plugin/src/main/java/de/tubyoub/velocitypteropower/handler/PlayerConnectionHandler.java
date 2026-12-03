@@ -976,25 +976,37 @@ public class PlayerConnectionHandler {
                           MessageKey.CONNECT_START_TIMEOUT,
                           "server", targetServerName,
                           "seconds", String.valueOf(timeoutSec))));
-      pendingConnects.remove(playerId);
+      PendingConnect pending = pendingConnects.get(playerId);
+      if (pending != null && pending.serverName.equalsIgnoreCase(targetServerName)) {
+        pending.cancelled = true;
+        pendingConnects.remove(playerId, pending);
+      }
       var coordinator = virtualLimbo;
       if (coordinator != null) {
+        Player timedOutPlayer = proxyServer.getPlayer(playerId).orElse(null);
         coordinator.find(playerId)
             .filter(session -> session.ticket().target().equalsIgnoreCase(targetServerName))
             .ifPresent(session -> {
               try {
-                coordinator.cancel(session.ticket());
+                if (!coordinator.cancel(session.ticket())) return;
               } catch (RuntimeException failure) {
                 logger.warn("Virtual holding timeout cleanup failed for {}: {}", playerId, failure.toString());
               }
+              // Avoid touching a replacement session or a different connection.
+              if (coordinator.find(playerId).isPresent()
+                  || proxyServer.getPlayer(playerId).orElse(null) != timedOutPlayer) return;
               autoConnectTargets.remove(playerId, targetServerName);
               softRequeueAttempts.remove(playerId);
-              proxyServer.getPlayer(playerId).ifPresent(p -> {
-                if (p.isActive()) {
-                  p.disconnect(messagesManager.prefixed(MessageKey.CONNECT_START_TIMEOUT,
-                      "server", targetServerName, "seconds", String.valueOf(timeoutSec)));
+              if (plugin.getPersistentQueueService() != null) {
+                var persisted = plugin.getPersistentQueueService().get(playerId);
+                if (persisted != null && targetServerName.equalsIgnoreCase(persisted.targetServer)) {
+                  plugin.getPersistentQueueService().clear(playerId);
                 }
-              });
+              }
+              if (timedOutPlayer != null && timedOutPlayer.isActive()) {
+                timedOutPlayer.disconnect(messagesManager.prefixed(MessageKey.CONNECT_START_TIMEOUT,
+                    "server", targetServerName, "seconds", String.valueOf(timeoutSec)));
+              }
             });
       }
     }
