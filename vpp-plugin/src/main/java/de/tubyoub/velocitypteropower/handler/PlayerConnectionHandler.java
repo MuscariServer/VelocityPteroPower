@@ -409,10 +409,15 @@ public class PlayerConnectionHandler {
     }
 
     // Already starting / settling / queued — skip blocking online check on the event thread
-    boolean alreadyManagingStart = startingServers.contains(serverName)
-        || settlingServers.contains(serverName)
-        || hasActiveWaiters(serverName);
-    boolean isOnline = alreadyManagingStart
+    final UUID observedGeneration;
+    final boolean alreadyManagingStart;
+    synchronized (startingServers) {
+      observedGeneration = plugin.getStartingServerGenerations().get(serverName);
+      alreadyManagingStart = startingServers.contains(serverName)
+          || settlingServers.contains(serverName);
+    }
+    boolean managedOrWaiting = alreadyManagingStart || hasActiveWaiters(serverName);
+    boolean isOnline = managedOrWaiting
         ? false
         : apiClient.isServerOnline(serverName, serverId);
 
@@ -441,8 +446,17 @@ public class PlayerConnectionHandler {
         event.setResult(ServerPreConnectEvent.ServerResult.denied());
         return;
       }
-      releaseStartingState(serverName);
-      joinedSinceColdStart.add(serverName);
+      synchronized (startingServers) {
+        // The panel response may predate a newly claimed start.
+        if (startingServers.contains(serverName)
+            && !java.util.Objects.equals(observedGeneration,
+                plugin.getStartingServerGenerations().get(serverName))) {
+          event.setResult(ServerPreConnectEvent.ServerResult.denied());
+          return;
+        }
+        releaseObservedStartingState(serverName, observedGeneration);
+        joinedSinceColdStart.add(serverName);
+      }
       logger.debug("Server {} is online. Allowing connection for {}.", serverName, player.getUsername());
       return;
     }
