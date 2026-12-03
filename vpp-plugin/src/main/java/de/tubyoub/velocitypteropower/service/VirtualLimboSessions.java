@@ -55,6 +55,15 @@ public final class VirtualLimboSessions {
         return true;
     }
 
+    /** Expire only the matching entry that has not reached WAITING. */
+    public synchronized boolean expireEntry(Ticket ticket) {
+        Session current = sessions.get(ticket.playerId());
+        if (current == null || !current.ticket().equals(ticket)
+                || current.state() != State.ENTERING) return false;
+        sessions.remove(ticket.playerId());
+        return true;
+    }
+
     /** Atomically expire only the specified in-flight transfer. */
     public synchronized boolean expireTransfer(Ticket ticket) {
         Session current = sessions.get(ticket.playerId());
