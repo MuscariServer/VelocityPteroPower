@@ -185,6 +185,29 @@ public class PlayerConnectionHandler {
    * Cancels any pending connect retries and removes the player from waiting lists.
    * Called on player disconnect.
    */
+  public void cancelPendingConnect(Player player) {
+    UUID playerId = player.getUniqueId();
+    Player registered = proxyServer.getPlayer(playerId).orElse(null);
+    if (registered != null && registered != player) return;
+    var coordinator = virtualLimbo;
+    if (coordinator != null) {
+      var session = coordinator.find(playerId).orElse(null);
+      if (session != null && coordinator.find(player)
+          .filter(owned -> owned.ticket().equals(session.ticket())).isEmpty()) return;
+      if (session != null) {
+        try {
+          if (!coordinator.cancel(session.ticket())) return;
+        } catch (RuntimeException failure) {
+          logger.warn("Virtual holding cleanup failed for {}: {}", playerId, failure.toString());
+        }
+      }
+      if (coordinator.find(playerId).isPresent()) return;
+    }
+    registered = proxyServer.getPlayer(playerId).orElse(null);
+    if (registered != null && registered != player) return;
+    clearPendingConnectState(playerId);
+  }
+
   public void cancelPendingConnect(UUID playerId) {
     var coordinator = virtualLimbo;
     if (coordinator != null) {
@@ -196,6 +219,10 @@ public class PlayerConnectionHandler {
         }
       });
     }
+    clearPendingConnectState(playerId);
+  }
+
+  private void clearPendingConnectState(UUID playerId) {
     softRequeueAttempts.remove(playerId);
     PendingConnect pending = pendingConnects.remove(playerId);
     if (pending != null) {
@@ -1209,7 +1236,7 @@ public class PlayerConnectionHandler {
     Player registered = proxyServer.getPlayer(player.getUniqueId()).orElse(null);
     if (registered != null && registered != player) return;
     if (!player.isActive()) {
-      cancelPendingConnect(player.getUniqueId());
+      cancelPendingConnect(player);
       return;
     }
 
@@ -1329,7 +1356,7 @@ public class PlayerConnectionHandler {
     player.createConnectionRequest(targetServer).connect().whenComplete((result, throwable) -> {
       autoConnectTargets.remove(player.getUniqueId(), serverName);
       if (!player.isActive()) {
-        cancelPendingConnect(player.getUniqueId());
+        cancelPendingConnect(player);
         return;
       }
 
@@ -1473,7 +1500,7 @@ public class PlayerConnectionHandler {
 
   private void scheduleConnectRetry(Player player, String serverName, PendingConnect pending, String reason) {
     if (!player.isActive()) {
-      cancelPendingConnect(player.getUniqueId());
+      cancelPendingConnect(player);
       return;
     }
     pending.retryCount++;
