@@ -2,6 +2,8 @@ package de.tubyoub.velocitypteropower.handler;
 
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
+import com.velocitypowered.api.event.connection.PostLoginEvent;
+import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.network.ProtocolState;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
@@ -77,6 +79,34 @@ public class PlayerConnectionHandler {
   /** Servers someone actually joined since their last cold start (idleStartShutdownTime must not fire). */
   private final Set<String> joinedSinceColdStart = ConcurrentHashMap.newKeySet();
   private final Map<UUID, String> autoConnectTargets = new ConcurrentHashMap<>();
+
+  // Track admission by connection identity, not merely by account UUID.
+  private final Map<UUID, Player> postLoginPlayers = new ConcurrentHashMap<>();
+
+  @Subscribe
+  public void onVirtualPostLogin(PostLoginEvent event) {
+    Player player = event.getPlayer();
+    if (configurationManager.isVirtualLimboInitialLoginEnabled() && player.isActive()) {
+      postLoginPlayers.put(player.getUniqueId(), player);
+      if (!player.isActive()) {
+        forgetVirtualAdmission(player);
+      }
+    }
+  }
+
+  @Subscribe
+  public void onVirtualDisconnect(DisconnectEvent event) {
+    forgetVirtualAdmission(event.getPlayer());
+  }
+
+  private void forgetVirtualAdmission(Player player) {
+    postLoginPlayers.computeIfPresent(player.getUniqueId(),
+        (id, admitted) -> admitted == player ? null : admitted);
+  }
+
+  private boolean hasVirtualPostLoginAdmission(Player player) {
+    return player.isActive() && postLoginPlayers.get(player.getUniqueId()) == player;
+  }
 
   // Optional integration: null preserves the original physical holding behavior.
   private volatile de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator virtualLimbo;
