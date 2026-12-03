@@ -75,7 +75,14 @@ public final class VirtualLimboCoordinator {
     }
 
     public boolean transfer(UUID playerId, RegisteredServer target) {
-        var current = sessions.find(playerId).orElse(null);
+        return transferSession(sessions.find(playerId).orElse(null), target);
+    }
+
+    public boolean transfer(Player player, RegisteredServer target) {
+        return transferSession(find(player).orElse(null), target);
+    }
+
+    private boolean transferSession(VirtualLimboSessions.Session current, RegisteredServer target) {
         if (current == null || !current.ticket().target().equalsIgnoreCase(target.getServerInfo().getName())) {
             return false;
         }
