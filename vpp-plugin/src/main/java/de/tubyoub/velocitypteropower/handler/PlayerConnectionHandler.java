@@ -1186,10 +1186,13 @@ public class PlayerConnectionHandler {
     if (waiting != null && !waiting.isEmpty()) {
       return;
     }
-    waitingPlayers.remove(serverName);
-    startingServers.remove(serverName);
-    plugin.getStartingServersSince().remove(serverName);
-    startInitiators.remove(serverName);
+    // An empty queue does not prove that an already submitted START has ended.
+    // Keep the start claim until the online/stale-state checks or periodic sweep
+    // release it. A new waiter may arrive while the panel is still starting.
+    if (waiting != null) {
+      waitingPlayers.computeIfPresent(serverName,
+          (name, current) -> current == waiting && current.isEmpty() ? null : current);
+    }
   }
 
   private void removeWaitingPlayer(UUID playerId, String serverName) {
