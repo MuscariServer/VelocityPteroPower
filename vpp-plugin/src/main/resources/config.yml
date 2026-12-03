@@ -242,9 +242,10 @@ lifecycle:
 
 # Experimental virtual waiting (requires the virtual-limbo build and LimboAPI).
 # Disabled by default. Restart the proxy after changing this setting.
-# Initial login is not supported yet; existing admission checks remain in force.
+# Initial login is experimental and not yet wired; keep disabled pending runtime validation.
 virtualLimbo:
   enabled: false
+  initialLoginEnabled: false
 
 # Multi-lobby/limbo balancer settings
 lobbyBalancer:
