@@ -544,10 +544,17 @@ public class PlayerConnectionHandler {
         var ticket = entry.ticket();
         proxyServer.getScheduler().buildTask(plugin, () -> {
           if (!coordinator.expireEntry(ticket)) return;
+          // A replacement session, pending connect, or replacement connection owns
+          // the player now; this old entry timeout must not clean up that state.
           if (proxyServer.getPlayer(player.getUniqueId()).orElse(null) != player
-              || coordinator.find(player.getUniqueId()).isPresent()) return;
+              || coordinator.find(player.getUniqueId()).isPresent()
+              || pendingConnects.containsKey(player.getUniqueId())) return;
+          autoConnectTargets.remove(player.getUniqueId(), serverName);
           removeWaitingPlayer(player.getUniqueId(), serverName);
-          if (player.isActive()) {
+          if (player.isActive()
+              && proxyServer.getPlayer(player.getUniqueId()).orElse(null) == player
+              && coordinator.find(player.getUniqueId()).isEmpty()
+              && !pendingConnects.containsKey(player.getUniqueId())) {
             player.disconnect(Component.text("Virtual waiting entry timed out. Please reconnect."));
           }
         }).delay(30, TimeUnit.SECONDS).schedule();
