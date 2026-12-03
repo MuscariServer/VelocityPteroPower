@@ -1375,9 +1375,19 @@ public class PlayerConnectionHandler {
           }
         } catch (RuntimeException failure) {
           logger.warn("Virtual holding transfer failed for {}: {}", player.getUsername(), failure.toString());
+          pending.cancelled = true;
           pendingConnects.remove(player.getUniqueId(), pending);
+          if (proxyServer.getPlayer(player.getUniqueId()).orElse(null) != player
+              || coordinator.find(player.getUniqueId()).isPresent()
+              || pendingConnects.containsKey(player.getUniqueId())) return;
+          autoConnectTargets.remove(player.getUniqueId(), serverName);
           removeWaitingPlayer(player.getUniqueId(), serverName);
-          player.disconnect(Component.text("Unable to connect to the requested server."));
+          if (player.isActive()
+              && coordinator.find(player.getUniqueId()).isEmpty()
+              && !pendingConnects.containsKey(player.getUniqueId())
+              && proxyServer.getPlayer(player.getUniqueId()).orElse(null) == player) {
+            player.disconnect(Component.text("Unable to connect to the requested server."));
+          }
         }
         return;
       }
