@@ -1056,6 +1056,7 @@ public class PlayerConnectionHandler {
   private void releaseStartingState(String serverName) {
     synchronized (startingServers) {
       startInitiators.remove(serverName);
+      plugin.getStartingServerGenerations().remove(serverName);
       plugin.getStartingServersSince().remove(serverName);
       startingServers.remove(serverName);
     }
@@ -1139,6 +1140,7 @@ public class PlayerConnectionHandler {
       if (initiator == null) startInitiators.remove(serverName);
       else startInitiators.put(serverName, initiator);
       plugin.getStartingServersSince().put(serverName, System.currentTimeMillis());
+      plugin.getStartingServerGenerations().put(serverName, UUID.randomUUID());
       return true;
     }
   }
