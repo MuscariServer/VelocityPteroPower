@@ -1574,6 +1574,13 @@ public class PlayerConnectionHandler {
         .schedule();
   }
 
+  private boolean isCurrentStartupGeneration(String serverName, UUID generation) {
+    synchronized (startingServers) {
+      return generation != null && startingServers.contains(serverName)
+          && generation.equals(plugin.getStartingServerGenerations().get(serverName));
+    }
+  }
+
   private void scheduleInitialIdleCheck(String serverName, String serverId) {
     long idleCheckDelay = configurationManager.getIdleStartShutdownTime();
     if (idleCheckDelay < 0) return;
@@ -1584,7 +1591,12 @@ public class PlayerConnectionHandler {
         || configurationManager.getBalancerLimbos().contains(serverName)) {
       return;
     }
-    joinedSinceColdStart.remove(serverName);
+    final UUID observedGeneration;
+    synchronized (startingServers) {
+      observedGeneration = plugin.getStartingServerGenerations().get(serverName);
+      if (observedGeneration == null) return;
+      joinedSinceColdStart.remove(serverName);
+    }
 
     long recheckInterval = Math.max(5, configurationManager.getStartupInitialCheckDelay());
     // Stop polling a server that never comes up (crash loop / panel refused the start)
@@ -1598,6 +1610,8 @@ public class PlayerConnectionHandler {
             new Runnable() {
               @Override
               public void run() {
+                if (!isCurrentStartupGeneration(serverName, observedGeneration)
+                    || configurationManager.getIdleStartShutdownTime() < 0) return;
                 if (configurationManager.getAlwaysOnlineList() != null
                     && configurationManager.getAlwaysOnlineList().contains(serverName)) {
                   logger.debug("Initial idle check for {}: always-online, skipping.", serverName);
@@ -1633,14 +1647,19 @@ public class PlayerConnectionHandler {
                 }
                 if (online) {
                   if (apiClient.isServerEmpty(serverName) && !hasActiveWaiters(serverName)) {
+                    // Recheck after the panel queries; never stop a known replacement start.
+                    if (!isCurrentStartupGeneration(serverName, observedGeneration)
+                        || configurationManager.getIdleStartShutdownTime() < 0
+                        || joinedSinceColdStart.contains(serverName)
+                        || hasActiveWaiters(serverName)) return;
                     logger.info(
                         messagesManager.raw(MessageKey.SERVER_IDLE_SHUTDOWN)
                             .replace("<server>", serverName));
                     apiClient.powerServer(serverId, PowerSignal.STOP);
-                    releaseStartingState(serverName);
+                    releaseObservedStartingState(serverName, observedGeneration);
                   } else if (!apiClient.isServerEmpty(serverName)) {
                     logger.debug("Initial idle check for {}: Players present. Cancelling idle shutdown task.", serverName);
-                    releaseStartingState(serverName);
+                    releaseObservedStartingState(serverName, observedGeneration);
                   } else {
                     reschedule();
                   }
