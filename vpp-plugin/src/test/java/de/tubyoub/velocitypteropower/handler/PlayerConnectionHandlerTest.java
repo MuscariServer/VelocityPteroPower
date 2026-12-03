@@ -188,4 +188,33 @@ class PlayerConnectionHandlerTest {
         assertThat((Boolean) claim.invoke(handler, "survival", player)).isTrue();
         assertThat(generations.get("survival")).isNotNull().isNotEqualTo(first);
     }
+
+    @Test
+    void delayedReleaseCannotRemoveReplacementStartup() throws Exception {
+        Method claim = PlayerConnectionHandler.class.getDeclaredMethod(
+                "claimStartingState", String.class, UUID.class);
+        Method release = PlayerConnectionHandler.class.getDeclaredMethod(
+                "releaseObservedStartingState", String.class, UUID.class);
+        claim.setAccessible(true);
+        release.setAccessible(true);
+        UUID firstPlayer = UUID.randomUUID();
+        UUID nextPlayer = UUID.randomUUID();
+        assertThat((Boolean) claim.invoke(handler, "survival", firstPlayer)).isTrue();
+        UUID first = generations.get("survival");
+        assertThat((Boolean) release.invoke(handler, "survival", first)).isTrue();
+        assertThat((Boolean) claim.invoke(handler, "survival", nextPlayer)).isTrue();
+        UUID replacement = generations.get("survival");
+        Long replacementTime = since.get("survival");
+
+        assertThat((Boolean) release.invoke(handler, "survival", first)).isFalse();
+        assertThat(starting).contains("survival");
+        assertThat(generations).containsEntry("survival", replacement);
+        assertThat(since).containsEntry("survival", replacementTime);
+        assertThat(initiators).containsEntry("survival", nextPlayer);
+        assertThat((Boolean) release.invoke(handler, "survival", replacement)).isTrue();
+        assertThat(starting).doesNotContain("survival");
+        assertThat(generations).doesNotContainKey("survival");
+        assertThat(since).doesNotContainKey("survival");
+        assertThat(initiators).doesNotContainKey("survival");
+    }
 }
