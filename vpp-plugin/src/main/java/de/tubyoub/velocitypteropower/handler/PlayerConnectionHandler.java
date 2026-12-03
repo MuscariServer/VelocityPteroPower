@@ -648,14 +648,12 @@ public class PlayerConnectionHandler {
       startingServers.remove(serverName);
     }
     // Claim the start atomically, including against the capacity watcher.
-    if (startingServers.add(serverName)) {
+    if (claimStartingState(serverName, player.getUniqueId())) {
       logger.info(
           "Attempting to start server '{}' ({}) for player {}",
           serverName,
           serverId,
           player.getUsername());
-      startInitiators.putIfAbsent(serverName, player.getUniqueId());
-      plugin.getStartingServersSince().put(serverName, System.currentTimeMillis());
       playerCooldowns.put(player.getUniqueId(), System.currentTimeMillis());
       if (plugin.getServerLifecycleManager() != null) {
         plugin.getServerLifecycleManager().cancelScheduledShutdown(serverName, "cold start requested by " + player.getUsername());
@@ -1108,10 +1106,9 @@ public class PlayerConnectionHandler {
         }
       }
     }
-    if (!startingServers.add(serverName)) {
+    if (!claimStartingState(serverName, null)) {
       return false;
     }
-    plugin.getStartingServersSince().put(serverName, System.currentTimeMillis());
     if (plugin.getServerLifecycleManager() != null) {
       plugin.getServerLifecycleManager().cancelScheduledShutdown(serverName, "queued capacity start");
     }
@@ -1124,6 +1121,17 @@ public class PlayerConnectionHandler {
     } catch (Exception ignored) {}
     scheduleInitialIdleCheck(serverName, serverInfo.getServerId());
     return true;
+  }
+
+  /** Publish the start claim and its metadata under the shared startup lock. */
+  private boolean claimStartingState(String serverName, UUID initiator) {
+    synchronized (startingServers) {
+      if (!startingServers.add(serverName)) return false;
+      if (initiator == null) startInitiators.remove(serverName);
+      else startInitiators.put(serverName, initiator);
+      plugin.getStartingServersSince().put(serverName, System.currentTimeMillis());
+      return true;
+    }
   }
 
   /** Cold-start power signals go through the PLAYER lane so BACKGROUND work cannot starve them. */
