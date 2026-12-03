@@ -682,7 +682,7 @@ class PlayerConnectionScenariosTest {
         remove.setAccessible(true);
         remove.invoke(handler(), playerId, "survival");
 
-        assertThat(waiting.get("survival")).doesNotContain(playerId);
+        assertThat(waiting).doesNotContainKey("survival");
         assertThat(waiting.get("creative")).contains(playerId);
         verify(queue, never()).clear(playerId);
     }
@@ -705,7 +705,7 @@ class PlayerConnectionScenariosTest {
         remove.setAccessible(true);
         remove.invoke(handler(), playerId, "survival");
 
-        assertThat(waiting.get("survival")).doesNotContain(playerId);
+        assertThat(waiting).doesNotContainKey("survival");
         verify(queue).clear(playerId);
     }
 }
