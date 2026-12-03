@@ -1375,7 +1375,15 @@ public class PlayerConnectionHandler {
                 return;
               }
               logger.warn("Virtual holding transfer timed out for {} to {}.", player.getUsername(), serverName);
-              if (player.isActive()) {
+              if (player.isActive()
+                  && proxyServer.getPlayer(player.getUniqueId()).orElse(null) == player
+                  && coordinator.find(player.getUniqueId()).isEmpty()
+                  && !pendingConnects.containsKey(player.getUniqueId())) {
+                // Recheck the actual backend immediately before disconnecting.
+                if (player.getCurrentServer().map(cs -> cs.getServer().equals(targetServer)).orElse(false)) {
+                  joinedSinceColdStart.add(serverName);
+                  return;
+                }
                 player.disconnect(Component.text("Timed out connecting to the requested server."));
               }
             }).delay(60, TimeUnit.SECONDS).schedule();
