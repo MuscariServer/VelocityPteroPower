@@ -565,4 +565,66 @@ class PlayerConnectionHandlerTest {
         confirmDispatch(target, player, "survival");
         verify(claim).finish();
     }
+
+    private boolean trackOrFinish(PlayerConnectionHandler target,
+                                  com.velocitypowered.api.proxy.Player player,
+                                  AdmissionGate.Dispatch claim) throws Exception {
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "trackOrFinishUndispatched", com.velocitypowered.api.proxy.Player.class,
+                String.class, AdmissionGate.Dispatch.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(target, player, "survival", claim);
+    }
+
+    @Test
+    void registeredDispatchIsNotReleasedBeforeJoin() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        assertThat(trackOrFinish(target, player, claim)).isTrue();
+        verifyNoInteractions(claim);
+    }
+
+    @Test
+    void duplicateDispatchRegistrationReleasesOnlyNewClaim() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var existing = mock(AdmissionGate.Dispatch.class);
+        var rejected = mock(AdmissionGate.Dispatch.class);
+        when(rejected.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackOrFinish(target, player, existing)).isTrue();
+        assertThat(trackOrFinish(target, player, rejected)).isFalse();
+        verifyNoInteractions(existing);
+        verify(rejected).finish();
+    }
+
+    @Test
+    void disconnectedSessionCannotRetainNewDispatch() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        when(player.isActive()).thenReturn(false);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackOrFinish(target, player, claim)).isFalse();
+        verify(claim).finish();
+    }
+
+    @Test
+    void failedUndispatchedReleaseIsNotRetriedImplicitly() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        when(player.isActive()).thenReturn(false);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(false));
+        assertThat(trackOrFinish(target, player, claim)).isFalse();
+        verify(claim).finish();
+    }
 }
