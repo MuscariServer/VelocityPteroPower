@@ -9,7 +9,7 @@ import java.util.concurrent.Executor;
 public final class AdmissionGate {
     public enum Decision {
         LEGACY, RESERVED, INVALID_CONFIGURATION, UNKNOWN_SERVER,
-        OUTSTANDING_ATTEMPT, DENIED, UNCERTAIN
+        OUTSTANDING_ATTEMPT, DENIED, UNCERTAIN, CANCELLED
     }
 
     public record Result(Decision decision, AdmissionRegistry.Entry entry) {}
@@ -55,8 +55,31 @@ public final class AdmissionGate {
                 registry.forgetTerminal(player, entry);
                 return new Result(Decision.DENIED, null);
             }
+            if (!entry.reservation().isUsable()) {
+                return new Result(Decision.CANCELLED, entry);
+            }
             return new Result(Decision.RESERVED, entry);
-        });
+        }).copy();
+    }
+
+    /** Cancel only the exact session's reservation; retain ambiguous cleanup. */
+    public CompletableFuture<Boolean> cancel(UUID player, Object owner) {
+        Objects.requireNonNull(player);
+        Objects.requireNonNull(owner);
+        var entry = registry.find(player, owner).orElse(null);
+        if (entry == null) return CompletableFuture.completedFuture(true);
+        return entry.reservation().cancel().thenApply(released -> {
+            if (Boolean.TRUE.equals(released)) registry.forgetTerminal(player, entry);
+            return released;
+        }).copy();
+    }
+
+    /** Recheck immediately before dispatch; a result is not a permanent authorization. */
+    public boolean isCurrentReservation(UUID player, Object owner, Result result) {
+        return result != null && result.decision() == Decision.RESERVED
+                && result.entry() != null
+                && registry.find(player, owner).orElse(null) == result.entry()
+                && result.entry().reservation().isUsable();
     }
 
     private static CompletableFuture<Result> completed(Decision decision) {
