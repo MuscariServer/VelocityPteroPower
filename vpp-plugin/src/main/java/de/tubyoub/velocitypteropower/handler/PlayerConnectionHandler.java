@@ -129,6 +129,31 @@ public class PlayerConnectionHandler {
   }
 
   /**
+   * Settle an already-tracked dispatch only when the caller has definitive
+   * evidence that no backend connection was initiated or remains in flight.
+   * Disconnect alone is not sufficient evidence.
+   */
+  private boolean settleUnstartedCoordinatedDispatch(Player player, String target) {
+    if (player == null || target == null) return false;
+    UUID id = player.getUniqueId();
+    CoordinatedDispatch tracked = coordinatedDispatches.get(id);
+    if (tracked == null || tracked.owner() != player
+        || !tracked.target().equalsIgnoreCase(target)) return false;
+    if (!coordinatedDispatches.remove(id, tracked)) return false;
+    try {
+      tracked.claim().finish().whenComplete((released, failure) -> {
+        if (failure != null || !Boolean.TRUE.equals(released)) {
+          logger.warn("Unstarted admission dispatch release was not confirmed for {}", id);
+        }
+      });
+    } catch (RuntimeException failure) {
+      logger.warn("Unstarted admission dispatch release failed for {}: {}",
+          id, failure.toString());
+    }
+    return true;
+  }
+
+  /**
    * Only a confirmed join of the exact player and backend can finish a claim.
    * A disconnect alone is not proof that a pending connection cannot arrive.
    */
