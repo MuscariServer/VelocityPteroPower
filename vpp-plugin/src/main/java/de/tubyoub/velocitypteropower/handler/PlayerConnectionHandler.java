@@ -89,6 +89,40 @@ public class PlayerConnectionHandler {
   private final Set<String> joinedSinceColdStart = ConcurrentHashMap.newKeySet();
   private final Map<UUID, String> autoConnectTargets = new ConcurrentHashMap<>();
 
+  /**
+   * A dispatch claim must survive disconnect until its backend outcome is known.
+   * Never remove an old session's claim merely because the UUID reconnects.
+   */
+  private record CoordinatedDispatch(Player owner, String target, AdmissionGate.Dispatch claim) {}
+
+  private final Map<UUID, CoordinatedDispatch> coordinatedDispatches = new ConcurrentHashMap<>();
+
+  private boolean trackCoordinatedDispatch(Player player, String target, AdmissionGate.Dispatch claim) {
+    if (player == null || target == null || claim == null || !hasVirtualPostLoginAdmission(player)) {
+      return false;
+    }
+    return coordinatedDispatches.putIfAbsent(player.getUniqueId(),
+        new CoordinatedDispatch(player, target, claim)) == null;
+  }
+
+  /**
+   * Only a confirmed join of the exact player and backend can finish a claim.
+   * A disconnect alone is not proof that a pending connection cannot arrive.
+   */
+  private void confirmCoordinatedDispatch(Player player, String target) {
+    if (player == null || target == null) return;
+    UUID id = player.getUniqueId();
+    CoordinatedDispatch tracked = coordinatedDispatches.get(id);
+    if (tracked == null || tracked.owner() != player || !tracked.target().equalsIgnoreCase(target)
+        || proxyServer.getPlayer(id).orElse(null) != player) return;
+    if (!coordinatedDispatches.remove(id, tracked)) return;
+    tracked.claim().finish().whenComplete((released, failure) -> {
+      if (failure != null || !Boolean.TRUE.equals(released)) {
+        logger.warn("Confirmed backend join but admission release was not confirmed for {}", id);
+      }
+    });
+  }
+
   // Track admission by connection identity, not merely by account UUID.
   private final Map<UUID, Player> postLoginPlayers = new ConcurrentHashMap<>();
 
@@ -1430,9 +1464,13 @@ public class PlayerConnectionHandler {
   /** A transfer request alone is not proof of a successful backend join. */
   @Subscribe
   public void onVirtualBackendConnected(com.velocitypowered.api.event.player.ServerPostConnectEvent event) {
+    Player player = event.getPlayer();
+    var connected = player.getCurrentServer().orElse(null);
+    if (connected != null) {
+      confirmCoordinatedDispatch(player, connected.getServerInfo().getName());
+    }
     var coordinator = virtualLimbo;
     if (coordinator == null) return;
-    Player player = event.getPlayer();
     if (!player.isActive() || proxyServer.getPlayer(player.getUniqueId()).orElse(null) != player) return;
     var session = coordinator.find(player).orElse(null);
     if (session == null) return;
