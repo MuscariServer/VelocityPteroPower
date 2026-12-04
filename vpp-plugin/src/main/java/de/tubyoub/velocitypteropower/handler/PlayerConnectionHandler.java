@@ -327,11 +327,26 @@ public class PlayerConnectionHandler {
     if (!originalRouteAllowed || admissionGate == null || startupPowerSettings == null
         || startupPowerSettings.mode()
             != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
-        || postLoginPlayers.get(player.getUniqueId()) != player) {
+        || !hasVirtualPostLoginAdmission(player)) {
       return null;
     }
     return AdmissionEventTask.acquire(admissionGate, startupPowerSettings,
         player.getUniqueId(), player, target.getServerInfo().getName(), completion);
+  }
+
+  /**
+   * Revalidate an asynchronous result before handing it to the connection lifecycle.
+   * This is an eligibility check only, not permission to dispatch a connection.
+   */
+  private boolean isAdmissionResultEligible(ServerPreConnectEvent event,
+      AdmissionGate.Result result) {
+    Player player = event.getPlayer();
+    return admissionGate != null
+        && result != null
+        && result.decision() == AdmissionGate.Decision.RESERVED
+        && !event.getResult().isAllowed()
+        && hasVirtualPostLoginAdmission(player)
+        && admissionGate.isCurrentReservation(player.getUniqueId(), player, result);
   }
 
   // Retain the synchronous entry point for legacy callers and existing tests.
