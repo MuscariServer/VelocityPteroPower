@@ -20,6 +20,9 @@ import de.tubyoub.velocitypteropower.manager.MessageKey;
 import de.tubyoub.velocitypteropower.manager.WhitelistManager;
 import de.tubyoub.velocitypteropower.model.PteroServerInfo;
 import de.tubyoub.velocitypteropower.service.UpdateService;
+import de.tubyoub.velocitypteropower.service.AdmissionRegistry;
+import de.tubyoub.velocitypteropower.service.AdmissionGate;
+import de.tubyoub.velocitypteropower.service.CoordinatorWorker;
 import de.tubyoub.velocitypteropower.util.FilteredComponentLogger;
 import de.tubyoub.velocitypteropower.util.Metrics;
 import de.tubyoub.velocitypteropower.util.RateLimitTracker;
@@ -53,6 +56,9 @@ public class VelocityPteroPower {
     private de.tubyoub.velocitypteropower.util.PanelRequestScheduler panelRequestScheduler;
     private UpdateService updateService;
     private PlayerConnectionHandler playerConnectionHandler;
+    private final AdmissionRegistry admissionRegistry = new AdmissionRegistry();
+    private final CoordinatorWorker coordinatorWorker = new CoordinatorWorker();
+    private final AdmissionGate admissionGate = new AdmissionGate(admissionRegistry, coordinatorWorker);
     private de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator virtualLimboCoordinator;
     private ServerLifecycleManager serverLifecycleManager;
     private ServerSwitchListener serverSwitchListener;
@@ -384,6 +390,8 @@ public class VelocityPteroPower {
 
     @Subscribe
     public void onProxyShutdown(ProxyShutdownEvent event) {
+        // No live admission events are wired yet. Stop accepting transport work.
+        coordinatorWorker.close();
         try {
             if (virtualLimboCoordinator != null) virtualLimboCoordinator.shutdown();
         } catch (RuntimeException failure) {
@@ -615,6 +623,15 @@ public class VelocityPteroPower {
         filteredLogger.error(" ");
         filteredLogger.error(" Plugin will be disabled.");
         filteredLogger.error("=================================================");
+    }
+
+    // Package-private until the experimental admission lifecycle is fully integrated.
+    AdmissionGate getAdmissionGate() {
+        return admissionGate;
+    }
+
+    AdmissionRegistry getAdmissionRegistry() {
+        return admissionRegistry;
     }
 
     public PlayerConnectionHandler getPlayerConnectionHandler() {
