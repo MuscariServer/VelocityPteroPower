@@ -37,6 +37,7 @@ import static org.mockito.Mockito.when;
 class PlayerConnectionHandlerTest {
 
     private VelocityPteroPower plugin;
+    private ProxyServer proxy;
     private ConfigurationManager config;
     private Set<String> starting;
     private Map<String, Set<UUID>> waiting;
@@ -49,7 +50,7 @@ class PlayerConnectionHandlerTest {
     @BeforeEach
     void setUp() throws Exception {
         plugin = mock(VelocityPteroPower.class);
-        ProxyServer proxy = mock(ProxyServer.class);
+        proxy = mock(ProxyServer.class);
         config = mock(ConfigurationManager.class);
         starting = ConcurrentHashMap.newKeySet();
         waiting = new ConcurrentHashMap<>();
@@ -216,5 +217,73 @@ class PlayerConnectionHandlerTest {
         assertThat(generations).doesNotContainKey("survival");
         assertThat(since).doesNotContainKey("survival");
         assertThat(initiators).doesNotContainKey("survival");
+    }
+
+    private PlayerConnectionHandler coordinatedHandler() {
+        var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED);
+        return new PlayerConnectionHandler(proxy, plugin,
+                mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class), settings);
+    }
+
+    private com.velocitypowered.api.proxy.Player session(UUID id) {
+        var player = mock(com.velocitypowered.api.proxy.Player.class);
+        when(player.getUniqueId()).thenReturn(id);
+        when(player.isActive()).thenReturn(true);
+        return player;
+    }
+
+    private void postLogin(PlayerConnectionHandler target, com.velocitypowered.api.proxy.Player player) {
+        var event = mock(com.velocitypowered.api.event.connection.PostLoginEvent.class);
+        when(event.getPlayer()).thenReturn(player);
+        target.onVirtualPostLogin(event);
+    }
+
+    private boolean admitted(PlayerConnectionHandler target, com.velocitypowered.api.proxy.Player player) throws Exception {
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "hasVirtualPostLoginAdmission", com.velocitypowered.api.proxy.Player.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(target, player);
+    }
+
+    @Test
+    void coordinatorTracksSessionWithoutVirtualLimbo() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        assertThat(admitted(target, player)).isFalse();
+        postLogin(target, player);
+        assertThat(admitted(target, player)).isTrue();
+        when(player.isActive()).thenReturn(false);
+        assertThat(admitted(target, player)).isFalse();
+    }
+
+    @Test
+    void oldDisconnectDoesNotRemoveReplacementSession() throws Exception {
+        var target = coordinatedHandler();
+        UUID id = UUID.randomUUID();
+        var old = session(id);
+        var replacement = session(id);
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(old));
+        postLogin(target, old);
+        assertThat(admitted(target, old)).isTrue();
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(replacement));
+        postLogin(target, replacement);
+        var event = mock(com.velocitypowered.api.event.connection.DisconnectEvent.class);
+        when(event.getPlayer()).thenReturn(old);
+        target.onVirtualDisconnect(event);
+        assertThat(admitted(target, old)).isFalse();
+        assertThat(admitted(target, replacement)).isTrue();
+        when(event.getPlayer()).thenReturn(replacement);
+        target.onVirtualDisconnect(event);
+        assertThat(admitted(target, replacement)).isFalse();
+    }
+
+    @Test
+    void disabledFeaturesDoNotTrackSession() throws Exception {
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(handler, player);
+        assertThat(admitted(handler, player)).isFalse();
     }
 }
