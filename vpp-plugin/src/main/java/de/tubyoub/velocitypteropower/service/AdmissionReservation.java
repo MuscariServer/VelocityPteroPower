@@ -33,6 +33,10 @@ public final class AdmissionReservation {
         return state;
     }
 
+    public synchronized boolean isUsable() {
+        return state == State.HELD && cancellation == null;
+    }
+
     public UUID requestId() {
         return requestId;
     }
