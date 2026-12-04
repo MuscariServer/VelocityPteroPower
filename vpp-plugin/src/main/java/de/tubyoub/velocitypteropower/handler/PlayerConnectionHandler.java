@@ -109,7 +109,29 @@ public class PlayerConnectionHandler {
 
   @Subscribe
   public void onVirtualDisconnect(DisconnectEvent event) {
-    forgetVirtualAdmission(event.getPlayer());
+    Player player = event.getPlayer();
+    forgetVirtualAdmission(player);
+    cancelDisconnectedAdmission(player);
+  }
+
+  private void cancelDisconnectedAdmission(Player player) {
+    if (admissionGate == null || startupPowerSettings == null
+        || startupPowerSettings.mode()
+            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED) {
+      return;
+    }
+    UUID playerId = player.getUniqueId();
+    try {
+      // Exact connection identity protects a replacement session. A claimed
+      // dispatch remains reserved until its own completion is confirmed.
+      admissionGate.cancel(playerId, player).whenComplete((released, failure) -> {
+        if (failure != null || !Boolean.TRUE.equals(released)) {
+          logger.warn("Admission cleanup not confirmed for {}", playerId);
+        }
+      });
+    } catch (RuntimeException failure) {
+      logger.warn("Admission cancellation failed for {}: {}", playerId, failure.toString());
+    }
   }
 
   private void forgetVirtualAdmission(Player player) {
