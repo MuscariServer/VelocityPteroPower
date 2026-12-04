@@ -65,6 +65,7 @@ public class PlayerConnectionHandler {
   private final VelocityPteroPower plugin;
   private final ComponentLogger logger;
   private final ConfigurationManager configurationManager;
+  private final de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings startupPowerSettings;
   private final MessagesManager messagesManager;
   private final PanelAPIClient apiClient;
   private final RateLimitTracker rateLimitTracker;
@@ -153,6 +154,7 @@ public class PlayerConnectionHandler {
     this.plugin = plugin;
     this.logger = plugin.getFilteredLogger();
     this.configurationManager = plugin.getConfigurationManager();
+    this.startupPowerSettings = configurationManager.getPowerCoordinatorSettings();
     this.messagesManager = plugin.getMessagesManager();
     this.apiClient = plugin.getApiClient();
     this.rateLimitTracker = plugin.getRateLimitTracker();
@@ -246,6 +248,8 @@ public class PlayerConnectionHandler {
 
   /** Resume a persisted wait after reconnect, if any. */
   public void tryResumePersistentQueue(Player player) {
+    if (startupPowerSettings != null && startupPowerSettings.mode()
+        != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) return;
     if (!configurationManager.isPersistentQueueEnabled() || plugin.getPersistentQueueService() == null) {
       return;
     }
@@ -290,6 +294,15 @@ public class PlayerConnectionHandler {
     Player player = event.getPlayer();
     RegisteredServer targetServer = event.getOriginalServer();
     String serverName = targetServer.getServerInfo().getName();
+
+    // Until every connection path is coordinated, never silently fall back to
+    // unreserved backend connections when coordination was requested.
+    if (startupPowerSettings != null && startupPowerSettings.mode()
+        != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
+      event.setResult(ServerPreConnectEvent.ServerResult.denied());
+      player.sendMessage(Component.text("Power coordination is not ready for connections."));
+      return;
+    }
 
     // Experimental initial waiting must respect an earlier listener's denial or reroute.
     if (configurationManager.isVirtualLimboInitialLoginEnabled()
