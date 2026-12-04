@@ -23,6 +23,7 @@ import de.tubyoub.velocitypteropower.service.UpdateService;
 import de.tubyoub.velocitypteropower.service.AdmissionRegistry;
 import de.tubyoub.velocitypteropower.service.AdmissionGate;
 import de.tubyoub.velocitypteropower.service.CoordinatorWorker;
+import de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings;
 import de.tubyoub.velocitypteropower.util.FilteredComponentLogger;
 import de.tubyoub.velocitypteropower.util.Metrics;
 import de.tubyoub.velocitypteropower.util.RateLimitTracker;
@@ -59,6 +60,7 @@ public class VelocityPteroPower {
     private final AdmissionRegistry admissionRegistry = new AdmissionRegistry();
     private final CoordinatorWorker coordinatorWorker = new CoordinatorWorker();
     private final AdmissionGate admissionGate = new AdmissionGate(admissionRegistry, coordinatorWorker);
+    private volatile PowerCoordinatorSettings startupCoordinatorSettings = PowerCoordinatorSettings.invalid();
     private de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator virtualLimboCoordinator;
     private ServerLifecycleManager serverLifecycleManager;
     private ServerSwitchListener serverSwitchListener;
@@ -114,6 +116,7 @@ public class VelocityPteroPower {
 
         this.configurationManager = new ConfigurationManager(this);
         configurationManager.loadConfig();
+        this.startupCoordinatorSettings = configurationManager.getPowerCoordinatorSettings();
         this.serverInfoMap = configurationManager.getServerInfoMap();
         this.updateLoggerLevel();
 
@@ -454,6 +457,10 @@ public class VelocityPteroPower {
         String oldKey = configurationManager.getPterodactylApiKey();
 
         configurationManager.loadConfig();
+        if (startupCoordinatorSettings.mode() != PowerCoordinatorSettings.Mode.DISABLED
+                || configurationManager.getPowerCoordinatorSettings().mode() != PowerCoordinatorSettings.Mode.DISABLED) {
+            filteredLogger.warn("Power coordinator settings are fixed at startup; restart the proxy to apply changes.");
+        }
         this.updateLoggerLevel();
         messagesManager.loadMessages();
         whitelistManager.initialize();
@@ -626,6 +633,10 @@ public class VelocityPteroPower {
     }
 
     // Package-private until the experimental admission lifecycle is fully integrated.
+    PowerCoordinatorSettings getStartupCoordinatorSettings() {
+        return startupCoordinatorSettings;
+    }
+
     AdmissionGate getAdmissionGate() {
         return admissionGate;
     }
