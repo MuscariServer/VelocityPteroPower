@@ -31,17 +31,20 @@ public final class AdmissionRegistry {
         return entry != null && entry.owner() == owner ? Optional.of(entry) : Optional.empty();
     }
 
-    public synchronized boolean forgetTerminal(UUID player, Entry expected) {
-        if (expected == null || entries.get(player) != expected) {
-            return false;
-        }
+    public boolean forgetTerminal(UUID player, Entry expected) {
+        if (expected == null) return false;
+        // Terminal states cannot become active again. Read before taking the registry
+        // monitor, since reservation completion callbacks may already hold its monitor.
         var state = expected.reservation().state();
         if (state != AdmissionReservation.State.RELEASED
                 && state != AdmissionReservation.State.DENIED) {
             return false;
         }
-        entries.remove(player);
-        return true;
+        synchronized (this) {
+            if (entries.get(player) != expected) return false;
+            entries.remove(player);
+            return true;
+        }
     }
 
     public synchronized int outstandingCount() {
