@@ -68,6 +68,22 @@ public final class AdmissionGate {
         Objects.requireNonNull(owner);
         var entry = registry.find(player, owner).orElse(null);
         if (entry == null) return CompletableFuture.completedFuture(true);
+        return cancelEntry(player, entry);
+    }
+
+    /** Cancel only the entry returned by this attempt, even if the owner is reused. */
+    public CompletableFuture<Boolean> cancelAttempt(UUID player, Object owner, Result result) {
+        Objects.requireNonNull(player);
+        Objects.requireNonNull(owner);
+        if (result == null || result.entry() == null) return CompletableFuture.completedFuture(true);
+        var entry = result.entry();
+        if (registry.find(player, owner).orElse(null) != entry) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return cancelEntry(player, entry);
+    }
+
+    private CompletableFuture<Boolean> cancelEntry(UUID player, AdmissionRegistry.Entry entry) {
         return entry.reservation().cancel().thenApply(released -> {
             if (Boolean.TRUE.equals(released)) registry.forgetTerminal(player, entry);
             return released;
