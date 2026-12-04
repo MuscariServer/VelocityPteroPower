@@ -28,6 +28,7 @@ public final class VirtualLimboCoordinator {
     private boolean closed;
     private int providerCallsInFlight;
     private boolean shutdownCleanupComplete;
+    private boolean disposalClaimed;
     // Weak identity tracking avoids retaining handles from completed sessions.
     private final List<WeakReference<VirtualLimboGateway.Session>> closedHandles = new ArrayList<>();
 
@@ -67,7 +68,16 @@ public final class VirtualLimboCoordinator {
                         // Closing a provider handle may disconnect the entire Player.
                         // Never close a stale handle against a replacement on that same connection.
                         if (find(player).isPresent()) return;
+                        if (!closingPlayers.add(ticket.playerId())) return;
+                        providerCallsInFlight++;
+                    }
+                    try {
                         closeOnce(handle);
+                    } finally {
+                        synchronized (VirtualLimboCoordinator.this) {
+                            closingPlayers.remove(ticket.playerId());
+                        }
+                        finishProviderCall();
                     }
                 }
 
@@ -105,11 +115,18 @@ public final class VirtualLimboCoordinator {
         return true;
     }
 
+    // Called only under the coordinator monitor.
+    private boolean claimDisposal() {
+        if (!closed || !shutdownCleanupComplete || providerCallsInFlight != 0 || disposalClaimed) return false;
+        disposalClaimed = true;
+        return true;
+    }
+
     private void finishProviderCall() {
         boolean dispose;
         synchronized (this) {
             providerCallsInFlight--;
-            dispose = closed && shutdownCleanupComplete && providerCallsInFlight == 0;
+            dispose = claimDisposal();
         }
         if (dispose) gateway.dispose();
     }
@@ -222,7 +239,7 @@ public final class VirtualLimboCoordinator {
         boolean dispose;
         synchronized (this) {
             shutdownCleanupComplete = true;
-            dispose = providerCallsInFlight == 0;
+            dispose = claimDisposal();
         }
         if (dispose) {
             try { gateway.dispose(); }
