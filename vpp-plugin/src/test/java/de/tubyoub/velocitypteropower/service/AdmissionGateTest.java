@@ -268,4 +268,67 @@ class AdmissionGateTest {
         assertTrue(dispatch.finish().join());
         verify(client, times(1)).releaseAdmission(any(), any(), any());
     }
+
+    @Test void exactAttemptCancellationReleasesOnlyItsEntry() throws Exception {
+        stubHeld();
+        var first = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var result = first.join();
+        var cleanup = gate.cancelAttempt(player, owner, result);
+        assertFalse(cleanup.isDone());
+        assertFalse(gate.isCurrentReservation(player, owner, result));
+        tasks.remove().run();
+        assertTrue(cleanup.join());
+        assertEquals(0, registry.outstandingCount());
+        verify(client).releaseAdmission(server, result.entry().reservation().requestId(), "a".repeat(32));
+    }
+
+    @Test void staleAttemptCannotCancelReplacementWithSameOwner() throws Exception {
+        stubHeld();
+        var first = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var cleanup = gate.cancelAttempt(player, owner, first.join());
+        tasks.remove().run();
+        assertTrue(cleanup.join());
+        var second = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        assertFalse(gate.cancelAttempt(player, owner, first.join()).join());
+        assertTrue(gate.isCurrentReservation(player, owner, second.join()));
+        assertTrue(tasks.isEmpty());
+        verify(client, times(1)).releaseAdmission(any(), any(), any());
+    }
+
+    @Test void wrongOwnerOrPlayerCannotCancelExactAttempt() throws Exception {
+        stubHeld();
+        var first = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        assertFalse(gate.cancelAttempt(player, new Object(), first.join()).join());
+        assertFalse(gate.cancelAttempt(UUID.randomUUID(), owner, first.join()).join());
+        assertTrue(gate.isCurrentReservation(player, owner, first.join()));
+        assertTrue(tasks.isEmpty());
+        verify(client, never()).releaseAdmission(any(), any(), any());
+    }
+
+    @Test void missingAttemptDoesNotCancelCurrentReservation() throws Exception {
+        stubHeld();
+        var first = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        assertTrue(gate.cancelAttempt(player, owner, null).join());
+        assertTrue(gate.cancelAttempt(player, owner, new AdmissionGate.Result(DENIED, null)).join());
+        assertTrue(gate.isCurrentReservation(player, owner, first.join()));
+        assertTrue(tasks.isEmpty());
+    }
+
+    @Test void failedExactAttemptCleanupRetainsUncertainEntry() throws Exception {
+        stubHeld();
+        when(client.releaseAdmission(eq(server), any(UUID.class), anyString())).thenReturn(false);
+        var first = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var cleanup = gate.cancelAttempt(player, owner, first.join());
+        tasks.remove().run();
+        assertFalse(cleanup.join());
+        assertSame(first.join().entry(), registry.find(player, owner).orElseThrow());
+        assertEquals(AdmissionReservation.State.UNCERTAIN, first.join().entry().reservation().state());
+        assertEquals(OUTSTANDING_ATTEMPT, gate.acquire(enabled(), player, owner, "survival").join().decision());
+    }
 }
