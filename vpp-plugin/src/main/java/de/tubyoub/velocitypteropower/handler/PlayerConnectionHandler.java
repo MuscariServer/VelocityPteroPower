@@ -106,6 +106,29 @@ public class PlayerConnectionHandler {
   }
 
   /**
+   * Register a claimed dispatch, or settle it once it is certain no connection
+   * was started. Never discard an untracked claim without finishing it.
+   * The caller must not invoke this after a connection attempt may have begun.
+   */
+  private boolean trackOrFinishUndispatched(Player player, String target,
+      AdmissionGate.Dispatch claim) {
+    if (trackCoordinatedDispatch(player, target, claim)) return true;
+    if (claim != null) {
+      try {
+        claim.finish().whenComplete((released, failure) -> {
+          if (failure != null || !Boolean.TRUE.equals(released)) {
+            logger.warn("Undispatched admission release was not confirmed for {}",
+                player == null ? "unknown player" : player.getUniqueId());
+          }
+        });
+      } catch (RuntimeException failure) {
+        logger.warn("Undispatched admission release failed: {}", failure.toString());
+      }
+    }
+    return false;
+  }
+
+  /**
    * Only a confirmed join of the exact player and backend can finish a claim.
    * A disconnect alone is not proof that a pending connection cannot arrive.
    */
