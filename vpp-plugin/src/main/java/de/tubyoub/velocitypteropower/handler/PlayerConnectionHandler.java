@@ -1,6 +1,7 @@
 package de.tubyoub.velocitypteropower.handler;
 
 import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.event.connection.PostLoginEvent;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
@@ -290,6 +291,18 @@ public class PlayerConnectionHandler {
   }
 
   @Subscribe(priority = 10)
+  public EventTask onServerPreConnectEvent(ServerPreConnectEvent event) {
+    if (startupPowerSettings != null && startupPowerSettings.mode()
+        != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
+      // Keep the activation guard until reservation completion is wired.
+      onServerPreConnect(event);
+      return null;
+    }
+    onServerPreConnect(event);
+    return null;
+  }
+
+  // Retain the synchronous entry point for legacy callers and existing tests.
   public void onServerPreConnect(ServerPreConnectEvent event) {
     Player player = event.getPlayer();
     RegisteredServer targetServer = event.getOriginalServer();
