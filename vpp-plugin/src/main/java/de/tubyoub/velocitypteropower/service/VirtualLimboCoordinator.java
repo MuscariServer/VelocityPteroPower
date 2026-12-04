@@ -25,7 +25,7 @@ public final class VirtualLimboCoordinator {
             new ConcurrentHashMap<>();
 
     private boolean closed;
-    private int entriesInFlight;
+    private int providerCallsInFlight;
     private boolean shutdownCleanupComplete;
     // Weak identity tracking avoids retaining handles from completed sessions.
     private final List<WeakReference<VirtualLimboGateway.Session>> closedHandles = new ArrayList<>();
@@ -49,7 +49,7 @@ public final class VirtualLimboCoordinator {
             if (reserved.isEmpty()) return false;
             ticket = reserved.get();
             owners.put(ticket, player);
-            entriesInFlight++;
+            providerCallsInFlight++;
         }
         try {
         try {
@@ -99,14 +99,18 @@ public final class VirtualLimboCoordinator {
             if (cancelled) failure.accept(cause);
         }
         } finally {
-            boolean dispose;
-            synchronized (this) {
-                entriesInFlight--;
-                dispose = closed && shutdownCleanupComplete && entriesInFlight == 0;
-            }
-            if (dispose) gateway.dispose();
+            finishProviderCall();
         }
         return true;
+    }
+
+    private void finishProviderCall() {
+        boolean dispose;
+        synchronized (this) {
+            providerCallsInFlight--;
+            dispose = closed && shutdownCleanupComplete && providerCallsInFlight == 0;
+        }
+        if (dispose) gateway.dispose();
     }
 
     public boolean isWaitingFor(UUID playerId, String target) {
@@ -122,21 +126,30 @@ public final class VirtualLimboCoordinator {
         return transferSession(find(player).orElse(null), target);
     }
 
-    private synchronized boolean transferSession(VirtualLimboSessions.Session current, RegisteredServer target) {
-        if (closed || current == null || !current.ticket().target().equalsIgnoreCase(target.getServerInfo().getName())) {
+    private boolean transferSession(VirtualLimboSessions.Session current, RegisteredServer target) {
+        if (current == null || !current.ticket().target().equalsIgnoreCase(target.getServerInfo().getName())) {
             return false;
         }
         var ticket = current.ticket();
-        var handle = handles.get(ticket);
-        if (handle == null || !sessions.beginTransfer(ticket)) return false;
+        VirtualLimboGateway.Session handle;
+        synchronized (this) {
+            if (closed) return false;
+            handle = handles.get(ticket);
+            if (handle == null || !sessions.beginTransfer(ticket)) return false;
+            providerCallsInFlight++;
+        }
         try {
             handle.transfer(target);
             return true;
         } catch (RuntimeException failure) {
-            handles.remove(ticket);
-            sessions.cancel(ticket);
-            owners.remove(ticket);
+            synchronized (this) {
+                handles.remove(ticket);
+                sessions.cancel(ticket);
+                owners.remove(ticket);
+            }
             throw failure;
+        } finally {
+            finishProviderCall();
         }
     }
 
@@ -192,7 +205,7 @@ public final class VirtualLimboCoordinator {
         boolean dispose;
         synchronized (this) {
             shutdownCleanupComplete = true;
-            dispose = entriesInFlight == 0;
+            dispose = providerCallsInFlight == 0;
         }
         if (dispose) {
             try { gateway.dispose(); }
