@@ -82,6 +82,34 @@ public final class AdmissionGate {
                 && result.entry().reservation().isUsable();
     }
 
+    /** Claim the exact reservation for a single backend connection attempt. */
+    public java.util.Optional<Dispatch> claimDispatch(UUID player, Object owner, Result result) {
+        if (!isCurrentReservation(player, owner, result)) return java.util.Optional.empty();
+        var entry = result.entry();
+        if (!entry.reservation().claimDispatch()) return java.util.Optional.empty();
+        return java.util.Optional.of(new Dispatch(player, entry));
+    }
+
+    /** A capability bound to the claimed entry, never to a replacement session. */
+    public final class Dispatch {
+        private final UUID player;
+        private final AdmissionRegistry.Entry entry;
+
+        private Dispatch(UUID player, AdmissionRegistry.Entry entry) {
+            this.player = player;
+            this.entry = entry;
+        }
+
+        /** Invoke only after backend arrival is confirmed or the attempt cannot reach it. */
+        public CompletableFuture<Boolean> finish() {
+            entry.reservation().finishDispatch();
+            return entry.reservation().cancel().thenApply(released -> {
+                if (Boolean.TRUE.equals(released)) registry.forgetTerminal(player, entry);
+                return released;
+            }).copy();
+        }
+    }
+
     private static CompletableFuture<Result> completed(Decision decision) {
         return CompletableFuture.completedFuture(new Result(decision, null));
     }
