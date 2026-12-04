@@ -466,6 +466,25 @@ public class PlayerConnectionHandler {
     return admissionGate.claimDispatch(player.getUniqueId(), player, result);
   }
 
+  /**
+   * Bind the reserved admission to exactly one tracked dispatch before any
+   * backend connection is initiated. This is not a connection authorization.
+   * The caller must use AdmissionEventTask's exact-attempt cleanup if this
+   * method throws before a dispatch has been claimed.
+   */
+  private AdmissionGate.Dispatch claimAndTrackAdmissionDispatch(
+      ServerPreConnectEvent event, AdmissionGate.Result result) {
+    AdmissionGate.Dispatch claim = claimAdmissionDispatch(event, result)
+        .orElseThrow(() -> new IllegalStateException(
+            "Admission reservation is not eligible for dispatch"));
+    Player player = event.getPlayer();
+    if (!trackOrFinishUndispatched(player,
+        event.getOriginalServer().getServerInfo().getName(), claim)) {
+      throw new IllegalStateException("Admission dispatch tracking was rejected");
+    }
+    return claim;
+  }
+
   // Retain the synchronous entry point for legacy callers and existing tests.
   public void onServerPreConnect(ServerPreConnectEvent event) {
     Player player = event.getPlayer();
