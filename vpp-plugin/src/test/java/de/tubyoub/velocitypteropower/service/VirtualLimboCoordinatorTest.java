@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -274,5 +277,83 @@ class VirtualLimboCoordinatorTest {
         assertEquals(replacement, coordinator.find(player).orElseThrow().ticket());
         assertTrue(coordinator.transfer(player, target));
         verify(newHandle).transfer(target);
+    }
+
+    @Test void shutdownDefersDisposalWhileEntryCallIsRunning() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            assertTrue(release.await(5, TimeUnit.SECONDS));
+            return null;
+        }).when(gateway).enter(eq(player), any());
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var entry = executor.submit(() -> coordinator.enter(player, "sv02", cause -> fail(cause)));
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            executor.submit(coordinator::shutdown).get(2, TimeUnit.SECONDS);
+            verify(gateway, never()).dispose();
+            release.countDown();
+            assertTrue(entry.get(5, TimeUnit.SECONDS));
+            verify(gateway, times(1)).dispose();
+            assertTrue(coordinator.find(id).isEmpty());
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test void shutdownDefersDisposalWhileTransferCallIsRunning() throws Exception {
+        enter();
+        listener.onReady(handle);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            assertTrue(release.await(5, TimeUnit.SECONDS));
+            return null;
+        }).when(handle).transfer(target);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var transfer = executor.submit(() -> coordinator.transfer(player, target));
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            executor.submit(coordinator::shutdown).get(2, TimeUnit.SECONDS);
+            verify(gateway, never()).dispose();
+            release.countDown();
+            assertTrue(transfer.get(5, TimeUnit.SECONDS));
+            verify(gateway, times(1)).dispose();
+            assertTrue(coordinator.find(id).isEmpty());
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test void cancellationBlocksReplacementButDoesNotHoldCoordinatorMonitor() throws Exception {
+        enter();
+        listener.onReady(handle);
+        var ticket = coordinator.find(id).orElseThrow().ticket();
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            assertTrue(release.await(5, TimeUnit.SECONDS));
+            return null;
+        }).when(handle).close();
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var cancel = executor.submit(() -> coordinator.cancel(ticket));
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            assertFalse(executor.submit(() -> coordinator.enter(player, "sv02", cause -> fail(cause)))
+                    .get(2, TimeUnit.SECONDS));
+            executor.submit(coordinator::shutdown).get(2, TimeUnit.SECONDS);
+            verify(gateway, never()).dispose();
+            release.countDown();
+            assertTrue(cancel.get(5, TimeUnit.SECONDS));
+            verify(gateway, times(1)).dispose();
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
     }
 }
