@@ -10,16 +10,28 @@ import java.util.UUID;
 
 /** Explicit mapping; never derive a full UUID from a short panel identifier. */
 public final class PowerCoordinatorSettings {
+    public enum Mode { DISABLED, INVALID, ENABLED }
+
+    private final Mode mode;
     private final PowerCoordinatorClient client;
     private final Map<String, UUID> servers;
 
-    private PowerCoordinatorSettings(PowerCoordinatorClient client, Map<String, UUID> servers) {
+    private PowerCoordinatorSettings(Mode mode, PowerCoordinatorClient client, Map<String, UUID> servers) {
+        this.mode = mode;
         this.client = client;
         this.servers = Map.copyOf(servers);
     }
 
     public static PowerCoordinatorSettings disabled() {
-        return new PowerCoordinatorSettings(null, Map.of());
+        return new PowerCoordinatorSettings(Mode.DISABLED, null, Map.of());
+    }
+
+    public static PowerCoordinatorSettings invalid() {
+        return new PowerCoordinatorSettings(Mode.INVALID, null, Map.of());
+    }
+
+    public Mode mode() {
+        return mode;
     }
 
     public static PowerCoordinatorSettings enabled(String url, String secret,
@@ -41,7 +53,7 @@ public final class PowerCoordinatorSettings {
                 throw new IllegalArgumentException("Duplicate coordinator server mapping");
             }
         }
-        return new PowerCoordinatorSettings(new PowerCoordinatorClient(URI.create(url), secret), validated);
+        return new PowerCoordinatorSettings(Mode.ENABLED, new PowerCoordinatorClient(URI.create(url), secret), validated);
     }
 
     private static String normalize(String alias) {
@@ -52,7 +64,7 @@ public final class PowerCoordinatorSettings {
     }
 
     public boolean isEnabled() {
-        return client != null;
+        return mode == Mode.ENABLED;
     }
 
     public Optional<UUID> serverUuid(String alias) {
@@ -61,7 +73,7 @@ public final class PowerCoordinatorSettings {
 
     public PowerCoordinatorClient client() {
         if (!isEnabled()) {
-            throw new IllegalStateException("Coordinator is disabled");
+            throw new IllegalStateException("Coordinator is not available");
         }
         return client;
     }
