@@ -73,4 +73,62 @@ class AdmissionEventTaskTest {
         verify(continuation).resumeWithException(failure);
         verifyNoMoreInteractions(continuation);
     }
+
+    private AdmissionGate.Result reservedResult() {
+        return new AdmissionGate.Result(AdmissionGate.Decision.RESERVED,
+                mock(AdmissionRegistry.Entry.class));
+    }
+
+    @Test void callbackFailureWaitsForExactAttemptCleanup() {
+        var result = reservedResult();
+        var failure = new IllegalStateException("callback failed");
+        var cleanup = new CompletableFuture<Boolean>();
+        when(gate.cancelAttempt(player, owner, result)).thenReturn(cleanup);
+        execute(value -> { throw failure; });
+        pending.complete(result);
+        verify(gate).cancelAttempt(player, owner, result);
+        verifyNoInteractions(continuation);
+        cleanup.complete(true);
+        verify(continuation).resumeWithException(failure);
+        assertEquals(0, failure.getSuppressed().length);
+        verifyNoMoreInteractions(continuation);
+    }
+
+    @Test void unconfirmedCleanupPreservesOriginalFailure() {
+        var result = reservedResult();
+        var failure = new IllegalStateException("callback failed");
+        when(gate.cancelAttempt(player, owner, result))
+                .thenReturn(CompletableFuture.completedFuture(false));
+        execute(value -> { throw failure; });
+        pending.complete(result);
+        verify(continuation).resumeWithException(failure);
+        assertEquals(1, failure.getSuppressed().length);
+        assertEquals("Admission cleanup not confirmed", failure.getSuppressed()[0].getMessage());
+        verifyNoMoreInteractions(continuation);
+    }
+
+    @Test void exceptionalCleanupPreservesBothFailures() {
+        var result = reservedResult();
+        var failure = new IllegalStateException("callback failed");
+        var cleanupFailure = new IllegalStateException("cleanup failed");
+        when(gate.cancelAttempt(player, owner, result))
+                .thenReturn(CompletableFuture.failedFuture(cleanupFailure));
+        execute(value -> { throw failure; });
+        pending.complete(result);
+        verify(continuation).resumeWithException(failure);
+        assertArrayEquals(new Throwable[]{cleanupFailure}, failure.getSuppressed());
+        verifyNoMoreInteractions(continuation);
+    }
+
+    @Test void synchronousCleanupFailurePreservesBothFailures() {
+        var result = reservedResult();
+        var failure = new IllegalStateException("callback failed");
+        var cleanupFailure = new IllegalStateException("cleanup failed");
+        when(gate.cancelAttempt(player, owner, result)).thenThrow(cleanupFailure);
+        execute(value -> { throw failure; });
+        pending.complete(result);
+        verify(continuation).resumeWithException(failure);
+        assertArrayEquals(new Throwable[]{cleanupFailure}, failure.getSuppressed());
+        verifyNoMoreInteractions(continuation);
+    }
 }
