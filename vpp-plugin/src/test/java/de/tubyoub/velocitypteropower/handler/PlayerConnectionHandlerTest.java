@@ -627,4 +627,63 @@ class PlayerConnectionHandlerTest {
         assertThat(trackOrFinish(target, player, claim)).isFalse();
         verify(claim).finish();
     }
+
+    private AdmissionGate.Dispatch claimAndTrack(PlayerConnectionHandler target,
+            com.velocitypowered.api.event.player.ServerPreConnectEvent event,
+            AdmissionGate.Result result) throws Exception {
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "claimAndTrackAdmissionDispatch",
+                com.velocitypowered.api.event.player.ServerPreConnectEvent.class,
+                AdmissionGate.Result.class);
+        method.setAccessible(true);
+        return (AdmissionGate.Dispatch) method.invoke(target, event, result);
+    }
+
+    @Test
+    void validAdmissionIsClaimedAndTrackedWithoutAuthorizingConnection() throws Exception {
+        var gate = mock(AdmissionGate.class);
+        var settings = mock(PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(PowerCoordinatorSettings.Mode.ENABLED);
+        var target = new PlayerConnectionHandler(proxy, plugin, gate, settings);
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        UUID backend = UUID.randomUUID();
+        var server = mock(com.velocitypowered.api.proxy.server.RegisteredServer.class);
+        when(server.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
+                "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
+        var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
+        event.setResult(com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult.denied());
+        var entry = mock(de.tubyoub.velocitypteropower.service.AdmissionRegistry.Entry.class);
+        when(entry.server()).thenReturn(backend);
+        var result = new AdmissionGate.Result(AdmissionGate.Decision.RESERVED, entry);
+        when(settings.serverUuid("survival")).thenReturn(Optional.of(backend));
+        when(gate.isCurrentReservation(player.getUniqueId(), player, result)).thenReturn(true);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(gate.claimDispatch(player.getUniqueId(), player, result)).thenReturn(Optional.of(claim));
+        assertThat(claimAndTrack(target, event, result)).isSameAs(claim);
+        verifyNoInteractions(claim);
+        assertThat(event.getResult().isAllowed()).isFalse();
+    }
+
+    @Test
+    void invalidAdmissionCannotBeClaimedOrTracked() throws Exception {
+        var gate = mock(AdmissionGate.class);
+        var settings = mock(PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(PowerCoordinatorSettings.Mode.ENABLED);
+        var target = new PlayerConnectionHandler(proxy, plugin, gate, settings);
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var server = mock(com.velocitypowered.api.proxy.server.RegisteredServer.class);
+        when(server.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
+                "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
+        var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
+        event.setResult(com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult.denied());
+        var result = new AdmissionGate.Result(AdmissionGate.Decision.DENIED, null);
+        org.junit.jupiter.api.Assertions.assertThrows(java.lang.reflect.InvocationTargetException.class,
+                () -> claimAndTrack(target, event, result));
+        org.mockito.Mockito.verify(gate, org.mockito.Mockito.never()).claimDispatch(any(), any(), any());
+        assertThat(event.getResult().isAllowed()).isFalse();
+    }
 }
