@@ -181,4 +181,91 @@ class AdmissionGateTest {
         tasks.remove().run();
         assertEquals(0, registry.outstandingCount());
     }
+
+    @Test void dispatchRequiresExactPlayerOwnerAndEntry() throws Exception {
+        stubHeld();
+        var future = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var result = future.join();
+        assertTrue(gate.claimDispatch(UUID.randomUUID(), owner, result).isEmpty());
+        assertTrue(gate.claimDispatch(player, new Object(), result).isEmpty());
+        assertTrue(gate.claimDispatch(player, owner, null).isEmpty());
+        var dispatch = gate.claimDispatch(player, owner, result).orElseThrow();
+        assertTrue(gate.claimDispatch(player, owner, result).isEmpty());
+        var cleanup = dispatch.finish();
+        tasks.remove().run();
+        assertTrue(cleanup.join());
+        assertEquals(0, registry.outstandingCount());
+    }
+
+    @Test void cancellationBeforeClaimRejectsDispatch() throws Exception {
+        stubHeld();
+        var future = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var cleanup = gate.cancel(player, owner);
+        assertTrue(gate.claimDispatch(player, owner, future.join()).isEmpty());
+        tasks.remove().run();
+        assertTrue(cleanup.join());
+    }
+
+    @Test void cancellationAfterClaimWaitsForDispatchCompletion() throws Exception {
+        stubHeld();
+        var future = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var dispatch = gate.claimDispatch(player, owner, future.join()).orElseThrow();
+        var cancellation = gate.cancel(player, owner);
+        assertFalse(cancellation.isDone());
+        assertTrue(tasks.isEmpty());
+        assertEquals(OUTSTANDING_ATTEMPT, gate.acquire(enabled(), player, new Object(), "survival").join().decision());
+        var completion = dispatch.finish();
+        assertEquals(1, tasks.size());
+        tasks.remove().run();
+        assertTrue(completion.join());
+        assertTrue(cancellation.join());
+        assertEquals(0, registry.outstandingCount());
+        verify(client, times(1)).releaseAdmission(any(), any(), any());
+    }
+
+    @Test void staleDispatchCompletionCannotRemoveReplacement() throws Exception {
+        stubHeld();
+        var first = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var oldDispatch = gate.claimDispatch(player, owner, first.join()).orElseThrow();
+        var cleanup = oldDispatch.finish();
+        tasks.remove().run();
+        assertTrue(cleanup.join());
+        var second = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        assertTrue(oldDispatch.finish().join());
+        assertTrue(gate.claimDispatch(player, owner, first.join()).isEmpty());
+        assertTrue(gate.isCurrentReservation(player, owner, second.join()));
+        assertEquals(1, registry.outstandingCount());
+        verify(client, times(1)).releaseAdmission(any(), any(), any());
+    }
+
+    @Test void failedDispatchCleanupRetainsReservation() throws Exception {
+        stubHeld();
+        when(client.releaseAdmission(eq(server), any(UUID.class), anyString())).thenReturn(false);
+        var future = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var dispatch = gate.claimDispatch(player, owner, future.join()).orElseThrow();
+        var cleanup = dispatch.finish();
+        tasks.remove().run();
+        assertFalse(cleanup.join());
+        assertEquals(1, registry.outstandingCount());
+        assertEquals(AdmissionReservation.State.UNCERTAIN, future.join().entry().reservation().state());
+        assertTrue(gate.claimDispatch(player, owner, future.join()).isEmpty());
+    }
+
+    @Test void cancellingDispatchCompletionObserverDoesNotPreventCleanup() throws Exception {
+        stubHeld();
+        var future = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var dispatch = gate.claimDispatch(player, owner, future.join()).orElseThrow();
+        assertTrue(dispatch.finish().cancel(false));
+        tasks.remove().run();
+        assertEquals(0, registry.outstandingCount());
+        assertTrue(dispatch.finish().join());
+        verify(client, times(1)).releaseAdmission(any(), any(), any());
+    }
 }
