@@ -686,4 +686,36 @@ class PlayerConnectionHandlerTest {
         org.mockito.Mockito.verify(gate, org.mockito.Mockito.never()).claimDispatch(any(), any(), any());
         assertThat(event.getResult().isAllowed()).isFalse();
     }
+
+    @Test
+    void enabledCoordinatorPreConnectRemainsDeniedWithoutAdmissionSideEffects() {
+        var gate = mock(AdmissionGate.class);
+        var settings = mock(PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(PowerCoordinatorSettings.Mode.ENABLED);
+        var target = new PlayerConnectionHandler(proxy, plugin, gate, settings);
+        var player = session(UUID.randomUUID());
+        var server = mock(com.velocitypowered.api.proxy.server.RegisteredServer.class);
+        when(server.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
+                "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
+        var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
+        assertThat(target.onServerPreConnectEvent(event)).isNull();
+        assertThat(event.getResult().isAllowed()).isFalse();
+        verifyNoInteractions(gate);
+    }
+
+    @Test
+    void invalidCoordinatorPreConnectRemainsDeniedWithoutAdmissionSideEffects() {
+        var gate = mock(AdmissionGate.class);
+        var settings = mock(PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(PowerCoordinatorSettings.Mode.INVALID);
+        var target = new PlayerConnectionHandler(proxy, plugin, gate, settings);
+        var player = session(UUID.randomUUID());
+        var server = mock(com.velocitypowered.api.proxy.server.RegisteredServer.class);
+        when(server.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
+                "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
+        var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
+        assertThat(target.onServerPreConnectEvent(event)).isNull();
+        assertThat(event.getResult().isAllowed()).isFalse();
+        verifyNoInteractions(gate);
+    }
 }
