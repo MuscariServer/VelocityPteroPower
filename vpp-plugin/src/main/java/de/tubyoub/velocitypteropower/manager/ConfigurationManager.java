@@ -4,6 +4,7 @@
 package de.tubyoub.velocitypteropower.manager;
 
 import de.tubyoub.velocitypteropower.model.PteroServerInfo;
+import de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings;
 import de.tubyoub.velocitypteropower.VelocityPteroPower;
 import de.tubyoub.velocitypteropower.http.PanelType;
 import dev.dejvokep.boostedyaml.YamlDocument;
@@ -117,6 +118,12 @@ public class ConfigurationManager {
     private int balancerStartFailureFallbackSeconds;
     private int balancerStartFailureCooldownSeconds;
     private boolean sendToLimboOnStart;
+    private volatile PowerCoordinatorSettings powerCoordinatorSettings = PowerCoordinatorSettings.disabled();
+
+    public PowerCoordinatorSettings getPowerCoordinatorSettings() {
+        return powerCoordinatorSettings;
+    }
+
     private boolean virtualLimboEnabled;
     private boolean virtualLimboInitialLoginEnabled;
 
@@ -261,6 +268,26 @@ public class ConfigurationManager {
             }
 
             // Lobby/Limbo balancer section (all optional, sensible defaults)
+            Section coordinator = config.getSection("powerCoordinator");
+            if (coordinator != null && coordinator.getBoolean("enabled", false)) {
+                Map<String, String> mapping = new HashMap<>();
+                Section aliases = coordinator.getSection("serverUuids");
+                if (aliases != null) {
+                    for (Object key : aliases.getKeys()) {
+                        String alias = String.valueOf(key);
+                        Object value = aliases.get(Route.fromString(alias));
+                        if (!(value instanceof String uuid)) {
+                            throw new IllegalArgumentException("Coordinator UUID must be a string");
+                        }
+                        mapping.put(alias, uuid);
+                    }
+                }
+                powerCoordinatorSettings = PowerCoordinatorSettings.enabled(
+                        coordinator.getString("url", ""),
+                        System.getenv("VPP_COORDINATOR_SECRET"), mapping);
+            } else {
+                powerCoordinatorSettings = PowerCoordinatorSettings.disabled();
+            }
             Section virtualLimbo = config.getSection("virtualLimbo");
             virtualLimboEnabled = virtualLimbo != null && virtualLimbo.getBoolean("enabled", false);
             virtualLimboInitialLoginEnabled = virtualLimbo != null && virtualLimbo.getBoolean("initialLoginEnabled", false);
