@@ -19,6 +19,9 @@ public final class AdmissionReservation {
     private final UUID requestId = UUID.randomUUID();
     private State state = State.NEW;
     private String token;
+    private CompletableFuture<Boolean> acquisition;
+    private CompletableFuture<Boolean> releaseOperation;
+    private CompletableFuture<Boolean> cancellation;
 
     public AdmissionReservation(PowerCoordinatorClient client, Executor worker, UUID server) {
         this.client = java.util.Objects.requireNonNull(client);
@@ -40,7 +43,7 @@ public final class AdmissionReservation {
         }
         state = State.ACQUIRING;
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            acquisition = CompletableFuture.supplyAsync(() -> {
                 try {
                     var result = client.acquireAdmission(server, requestId);
                     synchronized (this) {
@@ -55,10 +58,43 @@ public final class AdmissionReservation {
                     throw uncertain(e);
                 }
             }, worker);
+            return acquisition.copy();
         } catch (RuntimeException e) {
             state = State.UNCERTAIN;
             return CompletableFuture.failedFuture(e);
         }
+    }
+
+    /** Request cleanup after acquisition settles; never cancel the transport future. */
+    public synchronized CompletableFuture<Boolean> cancel() {
+        if (cancellation != null) return cancellation.copy();
+        cancellation = new CompletableFuture<>();
+        var result = cancellation;
+        if (state == State.NEW) {
+            state = State.DENIED;
+            result.complete(true);
+        } else if (state == State.ACQUIRING) {
+            acquisition.whenComplete((held, error) -> {
+                if (error != null) result.completeExceptionally(error);
+                else finishCancellation(result);
+            });
+        } else {
+            finishCancellation(result);
+        }
+        return result.copy();
+    }
+
+    private synchronized void finishCancellation(CompletableFuture<Boolean> result) {
+        CompletableFuture<Boolean> cleanup;
+        if (state == State.RELEASING) cleanup = releaseOperation;
+        else if (state == State.UNCERTAIN) {
+            result.complete(false);
+            return;
+        } else cleanup = release();
+        cleanup.whenComplete((released, error) -> {
+            if (error != null) result.completeExceptionally(error);
+            else result.complete(released);
+        });
     }
 
     public synchronized CompletableFuture<Boolean> release() {
