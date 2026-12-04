@@ -483,4 +483,86 @@ class PlayerConnectionHandlerTest {
     void dispatchClaimRejectsUnmappedBackend() throws Exception {
         checkDispatchClaim(true, true, true, false);
     }
+
+    private boolean trackDispatch(PlayerConnectionHandler target,
+                                  com.velocitypowered.api.proxy.Player player,
+                                  String server, AdmissionGate.Dispatch claim) throws Exception {
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "trackCoordinatedDispatch", com.velocitypowered.api.proxy.Player.class,
+                String.class, AdmissionGate.Dispatch.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(target, player, server, claim);
+    }
+
+    private void confirmDispatch(PlayerConnectionHandler target,
+                                 com.velocitypowered.api.proxy.Player player,
+                                 String server) throws Exception {
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "confirmCoordinatedDispatch", com.velocitypowered.api.proxy.Player.class, String.class);
+        method.setAccessible(true);
+        method.invoke(target, player, server);
+    }
+
+    @Test
+    void confirmedBackendJoinFinishesExactDispatchOnce() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(trackDispatch(target, player, "survival", claim)).isFalse();
+        confirmDispatch(target, player, "survival");
+        confirmDispatch(target, player, "survival");
+        verify(claim).finish();
+    }
+
+    @Test
+    void differentBackendCannotFinishDispatch() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        confirmDispatch(target, player, "lobby");
+        verifyNoInteractions(claim);
+        confirmDispatch(target, player, "survival");
+        verify(claim).finish();
+    }
+
+    @Test
+    void replacementSessionCannotFinishOldDispatch() throws Exception {
+        var target = coordinatedHandler();
+        UUID id = UUID.randomUUID();
+        var old = session(id);
+        var replacement = session(id);
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(old));
+        postLogin(target, old);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, old, "survival", claim)).isTrue();
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(replacement));
+        postLogin(target, replacement);
+        confirmDispatch(target, old, "survival");
+        confirmDispatch(target, replacement, "survival");
+        verifyNoInteractions(claim);
+        assertThat(trackDispatch(target, replacement, "survival", mock(AdmissionGate.Dispatch.class))).isFalse();
+    }
+
+    @Test
+    void failedReleaseDoesNotTriggerDuplicateFinish() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(false));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        confirmDispatch(target, player, "survival");
+        confirmDispatch(target, player, "survival");
+        verify(claim).finish();
+    }
 }
