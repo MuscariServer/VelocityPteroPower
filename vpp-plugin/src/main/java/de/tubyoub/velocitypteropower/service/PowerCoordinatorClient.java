@@ -3,7 +3,10 @@ package de.tubyoub.velocitypteropower.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.net.http.HttpTimeoutException;
+import java.util.concurrent.*;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
@@ -91,22 +94,70 @@ public final class PowerCoordinatorClient {
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(fields)))
                 .build();
-        HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        try (InputStream body = response.body()) {
-            if (response.statusCode() != 200
-                    || !response.headers().firstValue("Content-Type").orElse("")
-                            .split(";", 2)[0].trim().equalsIgnoreCase("application/json")) {
-                throw new IOException("Unexpected coordinator response");
+        var pending = client.sendAsync(request, info -> new LimitedBody());
+        HttpResponse<byte[]> response;
+        try {
+            response = pending.get(5, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            pending.cancel(true);
+            throw new HttpTimeoutException("Coordinator response timed out");
+        } catch (InterruptedException e) {
+            pending.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            throw new IOException("Coordinator response failed", e.getCause());
+        }
+        if (response.statusCode() != 200
+                || !response.headers().firstValue("Content-Type").orElse("")
+                        .split(";", 2)[0].trim().equalsIgnoreCase("application/json")) {
+            throw new IOException("Unexpected coordinator response");
+        }
+        JsonNode result = JSON.readTree(response.body());
+        if (result == null || !result.isObject()) {
+            throw new IOException("Invalid coordinator response");
+        }
+        return result;
+    }
+
+    private static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {
+        private final CompletableFuture<byte[]> body = new CompletableFuture<>();
+        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private Flow.Subscription subscription;
+
+        @Override
+        public CompletionStage<byte[]> getBody() {
+            return body;
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            subscription.request(1);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            for (ByteBuffer buffer : buffers) {
+                if (buffer.remaining() > 4096 - bytes.size()) {
+                    subscription.cancel();
+                    body.completeExceptionally(new IOException("Coordinator response too large"));
+                    return;
+                }
+                byte[] chunk = new byte[buffer.remaining()];
+                buffer.get(chunk);
+                bytes.writeBytes(chunk);
             }
-            byte[] bytes = body.readNBytes(4097);
-            if (bytes.length > 4096) {
-                throw new IOException("Coordinator response too large");
-            }
-            JsonNode result = JSON.readTree(bytes);
-            if (result == null || !result.isObject()) {
-                throw new IOException("Invalid coordinator response");
-            }
-            return result;
+            subscription.request(1);
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            body.completeExceptionally(error);
+        }
+
+        @Override
+        public void onComplete() {
+            body.complete(bytes.toByteArray());
         }
     }
 }
