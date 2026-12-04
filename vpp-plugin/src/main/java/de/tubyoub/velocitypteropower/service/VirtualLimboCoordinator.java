@@ -24,6 +24,7 @@ public final class VirtualLimboCoordinator {
     private final ConcurrentHashMap<VirtualLimboSessions.Ticket, Player> owners =
             new ConcurrentHashMap<>();
 
+    private final java.util.Set<UUID> closingPlayers = new java.util.HashSet<>();
     private boolean closed;
     private int providerCallsInFlight;
     private boolean shutdownCleanupComplete;
@@ -44,7 +45,7 @@ public final class VirtualLimboCoordinator {
     public boolean enter(Player player, String target, Consumer<Throwable> failure) {
         VirtualLimboSessions.Ticket ticket;
         synchronized (this) {
-            if (closed) return false;
+            if (closed || closingPlayers.contains(player.getUniqueId())) return false;
             var reserved = sessions.reserve(player.getUniqueId(), target);
             if (reserved.isEmpty()) return false;
             ticket = reserved.get();
@@ -169,11 +170,27 @@ public final class VirtualLimboCoordinator {
         return sessions.find(playerId);
     }
 
-    public synchronized boolean expireEntry(VirtualLimboSessions.Ticket ticket) {
-        if (!sessions.expireEntry(ticket)) return false;
-        owners.remove(ticket);
-        var handle = handles.remove(ticket);
-        if (handle != null) closeOnce(handle);
+    public boolean expireEntry(VirtualLimboSessions.Ticket ticket) {
+        VirtualLimboGateway.Session handle;
+        synchronized (this) {
+            if (!sessions.expireEntry(ticket)) return false;
+            owners.remove(ticket);
+            handle = handles.remove(ticket);
+            if (handle != null) {
+                closingPlayers.add(ticket.playerId());
+                providerCallsInFlight++;
+            }
+        }
+        if (handle != null) {
+            try {
+                closeOnce(handle);
+            } finally {
+                synchronized (this) {
+                    closingPlayers.remove(ticket.playerId());
+                }
+                finishProviderCall();
+            }
+        }
         return true;
     }
 
@@ -216,11 +233,27 @@ public final class VirtualLimboCoordinator {
         if (first != null) throw first;
     }
 
-    public synchronized boolean cancel(VirtualLimboSessions.Ticket ticket) {
-        if (!sessions.cancel(ticket)) return false;
-        owners.remove(ticket);
-        var handle = handles.remove(ticket);
-        if (handle != null) closeOnce(handle);
+    public boolean cancel(VirtualLimboSessions.Ticket ticket) {
+        VirtualLimboGateway.Session handle;
+        synchronized (this) {
+            if (!sessions.cancel(ticket)) return false;
+            owners.remove(ticket);
+            handle = handles.remove(ticket);
+            if (handle != null) {
+                closingPlayers.add(ticket.playerId());
+                providerCallsInFlight++;
+            }
+        }
+        if (handle != null) {
+            try {
+                closeOnce(handle);
+            } finally {
+                synchronized (this) {
+                    closingPlayers.remove(ticket.playerId());
+                }
+                finishProviderCall();
+            }
+        }
         return true;
     }
 }
