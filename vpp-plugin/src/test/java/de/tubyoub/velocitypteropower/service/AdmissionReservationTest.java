@@ -127,4 +127,98 @@ class AdmissionReservationTest {
         var another = new AdmissionReservation(client, tasks::add, server);
         assertNotEquals(reservation.requestId(), another.requestId());
     }
+
+    @Test void cancellationBeforeAcquirePreventsTransport() {
+        assertTrue(reservation.cancel().join());
+        assertEquals(DENIED, reservation.state());
+        assertThrows(CompletionException.class, () -> reservation.acquire().join());
+        verifyNoInteractions(client);
+    }
+
+    @Test void cancellationDuringAcquireReleasesLateTokenExactlyOnce() throws Exception {
+        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(token));
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        reservation.acquire();
+        var first = reservation.cancel();
+        var second = reservation.cancel();
+        assertFalse(first.isDone());
+        assertEquals(1, tasks.size());
+        runTask();
+        assertEquals(RELEASING, reservation.state());
+        assertFalse(second.isDone());
+        assertEquals(1, tasks.size());
+        runTask();
+        assertTrue(first.join());
+        assertTrue(second.join());
+        assertEquals(RELEASED, reservation.state());
+        verify(client, times(1)).releaseAdmission(server, reservation.requestId(), token);
+    }
+
+    @Test void cancellationDuringDeniedAcquireNeedsNoRemoteRelease() throws Exception {
+        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.empty());
+        reservation.acquire();
+        var cleanup = reservation.cancel();
+        runTask();
+        assertTrue(cleanup.join());
+        assertEquals(DENIED, reservation.state());
+        assertTrue(tasks.isEmpty());
+        verify(client, never()).releaseAdmission(any(), any(), any());
+    }
+
+    @Test void cancellationDuringAmbiguousAcquireRetainsUncertainty() throws Exception {
+        when(client.acquireAdmission(server, reservation.requestId())).thenThrow(new IOException());
+        reservation.acquire();
+        var cleanup = reservation.cancel();
+        runTask();
+        assertThrows(CompletionException.class, cleanup::join);
+        assertEquals(UNCERTAIN, reservation.state());
+        verify(client, never()).releaseAdmission(any(), any(), any());
+    }
+
+    @Test void cancellationJoinsExistingRelease() throws Exception {
+        acquireHeld();
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        var release = reservation.release();
+        var cleanup = reservation.cancel();
+        assertEquals(1, tasks.size());
+        runTask();
+        assertTrue(release.join());
+        assertTrue(cleanup.join());
+        verify(client, times(1)).releaseAdmission(server, reservation.requestId(), token);
+    }
+
+    @Test void cancellationWithFailedReleaseRetainsUncertainty() throws Exception {
+        acquireHeld();
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenThrow(new IOException());
+        var cleanup = reservation.cancel();
+        runTask();
+        assertThrows(CompletionException.class, cleanup::join);
+        assertEquals(UNCERTAIN, reservation.state());
+    }
+
+    @Test void cancellingReturnedFuturesDoesNotSuppressCleanup() throws Exception {
+        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(token));
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        var acquire = reservation.acquire();
+        assertTrue(acquire.cancel(false));
+        var cleanup = reservation.cancel();
+        assertTrue(cleanup.cancel(false));
+        runTask();
+        runTask();
+        assertTrue(reservation.cancel().join());
+        assertEquals(RELEASED, reservation.state());
+        verify(client, times(1)).releaseAdmission(server, reservation.requestId(), token);
+    }
+
+    @Test void completingReturnedReleaseFutureCannotFakeInternalState() throws Exception {
+        acquireHeld();
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(false);
+        var release = reservation.release();
+        assertTrue(release.complete(true));
+        var cleanup = reservation.cancel();
+        assertFalse(cleanup.isDone());
+        runTask();
+        assertFalse(cleanup.join());
+        assertEquals(UNCERTAIN, reservation.state());
+    }
 }
