@@ -167,7 +167,8 @@ public class ConfigurationManager {
      * This method loads the configuration from a YAML file.
      * It reads the configuration values and stores them in instance variables.
      */
-    public void loadConfig(){
+    public synchronized void loadConfig(){
+        powerCoordinatorSettings = PowerCoordinatorSettings.invalid();
         try{
             config = YamlDocument.create(new File(this.dataDirectory.toFile(), "config.yml"),
                                 Objects.requireNonNull(getClass().getResourceAsStream("/config.yml")),
@@ -268,25 +269,40 @@ public class ConfigurationManager {
             }
 
             // Lobby/Limbo balancer section (all optional, sensible defaults)
-            Section coordinator = config.getSection("powerCoordinator");
-            if (coordinator != null && coordinator.getBoolean("enabled", false)) {
-                Map<String, String> mapping = new HashMap<>();
-                Section aliases = coordinator.getSection("serverUuids");
-                if (aliases != null) {
-                    for (Object key : aliases.getKeys()) {
-                        String alias = String.valueOf(key);
-                        Object value = aliases.get(Route.fromString(alias));
-                        if (!(value instanceof String uuid)) {
-                            throw new IllegalArgumentException("Coordinator UUID must be a string");
+            try {
+                Object rawCoordinator = config.get("powerCoordinator");
+                if (rawCoordinator == null && !config.contains("powerCoordinator")) {
+                    powerCoordinatorSettings = PowerCoordinatorSettings.disabled();
+                } else if (!(rawCoordinator instanceof Section coordinator)) {
+                    throw new IllegalArgumentException("Invalid coordinator section");
+                } else {
+                    Object enabled = coordinator.get("enabled");
+                    if (!(enabled instanceof Boolean)) {
+                        throw new IllegalArgumentException("Invalid coordinator enabled flag");
+                    }
+                    if (Boolean.FALSE.equals(enabled)) {
+                        powerCoordinatorSettings = PowerCoordinatorSettings.disabled();
+                    } else {
+                        Map<String, String> mapping = new HashMap<>();
+                        Section aliases = coordinator.getSection("serverUuids");
+                        if (aliases != null) {
+                            for (Object key : aliases.getKeys()) {
+                                String alias = String.valueOf(key);
+                                Object value = aliases.get(Route.fromString(alias));
+                                if (!(value instanceof String uuid)) {
+                                    throw new IllegalArgumentException("Coordinator UUID must be a string");
+                                }
+                                mapping.put(alias, uuid);
+                            }
                         }
-                        mapping.put(alias, uuid);
+                        powerCoordinatorSettings = PowerCoordinatorSettings.enabled(
+                                coordinator.getString("url", ""),
+                                System.getenv("VPP_COORDINATOR_SECRET"), mapping);
                     }
                 }
-                powerCoordinatorSettings = PowerCoordinatorSettings.enabled(
-                        coordinator.getString("url", ""),
-                        System.getenv("VPP_COORDINATOR_SECRET"), mapping);
-            } else {
-                powerCoordinatorSettings = PowerCoordinatorSettings.disabled();
+            } catch (RuntimeException invalidCoordinator) {
+                powerCoordinatorSettings = PowerCoordinatorSettings.invalid();
+                logger.error("Invalid powerCoordinator configuration; coordination unavailable.");
             }
             Section virtualLimbo = config.getSection("virtualLimbo");
             virtualLimboEnabled = virtualLimbo != null && virtualLimbo.getBoolean("enabled", false);
