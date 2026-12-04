@@ -221,4 +221,80 @@ class AdmissionReservationTest {
         assertFalse(cleanup.join());
         assertEquals(UNCERTAIN, reservation.state());
     }
+
+    @Test void dispatchRequiresHeldReservationAndCanOnlyBeClaimedOnce() throws Exception {
+        assertFalse(reservation.claimDispatch());
+        acquireHeld();
+        assertTrue(reservation.claimDispatch());
+        assertFalse(reservation.claimDispatch());
+        reservation.finishDispatch();
+        assertFalse(reservation.claimDispatch());
+    }
+
+    @Test void cancellationBeforeDispatchPreventsClaim() throws Exception {
+        acquireHeld();
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        var cleanup = reservation.cancel();
+        assertFalse(reservation.claimDispatch());
+        runTask();
+        assertTrue(cleanup.join());
+        assertFalse(reservation.claimDispatch());
+    }
+
+    @Test void cancellationDuringDispatchDefersReleaseUntilSettled() throws Exception {
+        acquireHeld();
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        assertTrue(reservation.claimDispatch());
+        var cleanup = reservation.cancel();
+        var duplicate = reservation.cancel();
+        assertFalse(cleanup.isDone());
+        assertFalse(reservation.isUsable());
+        assertEquals(HELD, reservation.state());
+        assertTrue(tasks.isEmpty());
+        verify(client, never()).releaseAdmission(any(), any(), any());
+        reservation.finishDispatch();
+        reservation.finishDispatch();
+        assertEquals(1, tasks.size());
+        runTask();
+        assertTrue(cleanup.join());
+        assertTrue(duplicate.join());
+        assertEquals(RELEASED, reservation.state());
+        verify(client, times(1)).releaseAdmission(server, reservation.requestId(), token);
+    }
+
+    @Test void explicitReleaseCannotBypassPendingDispatch() throws Exception {
+        acquireHeld();
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        assertTrue(reservation.claimDispatch());
+        assertThrows(CompletionException.class, () -> reservation.release().join());
+        assertEquals(HELD, reservation.state());
+        assertTrue(tasks.isEmpty());
+        reservation.finishDispatch();
+        var release = reservation.release();
+        runTask();
+        assertTrue(release.join());
+    }
+
+    @Test void failedDeferredReleaseRetainsUncertainty() throws Exception {
+        acquireHeld();
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(false);
+        assertTrue(reservation.claimDispatch());
+        var cleanup = reservation.cancel();
+        reservation.finishDispatch();
+        runTask();
+        assertFalse(cleanup.join());
+        assertEquals(UNCERTAIN, reservation.state());
+        assertFalse(reservation.claimDispatch());
+    }
+
+    @Test void cancelledCleanupObserverDoesNotSuppressDeferredRelease() throws Exception {
+        acquireHeld();
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        assertTrue(reservation.claimDispatch());
+        assertTrue(reservation.cancel().cancel(false));
+        reservation.finishDispatch();
+        runTask();
+        assertTrue(reservation.cancel().join());
+        assertEquals(RELEASED, reservation.state());
+    }
 }
