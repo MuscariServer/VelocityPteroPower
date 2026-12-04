@@ -383,6 +383,32 @@ public class PlayerConnectionHandler {
         && admissionGate.isCurrentReservation(player.getUniqueId(), player, result);
   }
 
+  /**
+   * Claim a single dispatch for the exact admitted target. The caller must
+   * retain the returned handle until backend arrival or definitive failure.
+   * This helper does not authorize the event or initiate a connection.
+   */
+  private java.util.Optional<AdmissionGate.Dispatch> claimAdmissionDispatch(
+      ServerPreConnectEvent event, AdmissionGate.Result result) {
+    if (!isAdmissionResultEligible(event, result) || result.entry() == null
+        || startupPowerSettings == null
+        || startupPowerSettings.mode()
+            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED) {
+      return java.util.Optional.empty();
+    }
+    String alias = event.getOriginalServer().getServerInfo().getName();
+    try {
+      if (startupPowerSettings.serverUuid(alias)
+          .filter(result.entry().server()::equals).isEmpty()) {
+        return java.util.Optional.empty();
+      }
+    } catch (IllegalArgumentException invalidAlias) {
+      return java.util.Optional.empty();
+    }
+    Player player = event.getPlayer();
+    return admissionGate.claimDispatch(player.getUniqueId(), player, result);
+  }
+
   // Retain the synchronous entry point for legacy callers and existing tests.
   public void onServerPreConnect(ServerPreConnectEvent event) {
     Player player = event.getPlayer();
