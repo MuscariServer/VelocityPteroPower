@@ -419,4 +419,68 @@ class PlayerConnectionHandlerTest {
     void disconnectBeforeTaskExecutionStillCleansLateReservation() throws Exception {
         lateAdmissionAfterSessionEnds(false, true);
     }
+
+    private void checkDispatchClaim(boolean matchingServer, boolean currentReservation,
+                                    boolean activeSession, boolean mapped) throws Exception {
+        var gate = mock(AdmissionGate.class);
+        var settings = mock(PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(PowerCoordinatorSettings.Mode.ENABLED);
+        var target = new PlayerConnectionHandler(proxy, plugin, gate, settings);
+        UUID id = UUID.randomUUID();
+        UUID backend = UUID.randomUUID();
+        var player = session(id);
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        when(player.isActive()).thenReturn(activeSession);
+        var server = mock(com.velocitypowered.api.proxy.server.RegisteredServer.class);
+        when(server.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
+                "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
+        var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
+        event.setResult(com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult.denied());
+        var entry = mock(de.tubyoub.velocitypteropower.service.AdmissionRegistry.Entry.class);
+        when(entry.server()).thenReturn(matchingServer ? backend : UUID.randomUUID());
+        var result = new AdmissionGate.Result(AdmissionGate.Decision.RESERVED, entry);
+        when(settings.serverUuid("survival")).thenReturn(mapped ? Optional.of(backend) : Optional.empty());
+        when(gate.isCurrentReservation(id, player, result)).thenReturn(currentReservation);
+        var dispatch = mock(AdmissionGate.Dispatch.class);
+        when(gate.claimDispatch(id, player, result)).thenReturn(Optional.of(dispatch));
+        Method claim = PlayerConnectionHandler.class.getDeclaredMethod("claimAdmissionDispatch",
+                com.velocitypowered.api.event.player.ServerPreConnectEvent.class, AdmissionGate.Result.class);
+        claim.setAccessible(true);
+        var actual = (Optional<?>) claim.invoke(target, event, result);
+        if (matchingServer && currentReservation && activeSession && mapped) {
+            assertThat(actual.orElseThrow()).isSameAs(dispatch);
+            verify(gate).claimDispatch(id, player, result);
+        } else {
+            assertThat(actual).isEmpty();
+            org.mockito.Mockito.verify(gate, org.mockito.Mockito.never())
+                    .claimDispatch(any(), any(), any());
+        }
+        assertThat(event.getResult().isAllowed()).isFalse();
+    }
+
+    @Test
+    void dispatchClaimAcceptsExactMappedReservation() throws Exception {
+        checkDispatchClaim(true, true, true, true);
+    }
+
+    @Test
+    void dispatchClaimRejectsDifferentBackendUuid() throws Exception {
+        checkDispatchClaim(false, true, true, true);
+    }
+
+    @Test
+    void dispatchClaimRejectsNoncurrentReservation() throws Exception {
+        checkDispatchClaim(true, false, true, true);
+    }
+
+    @Test
+    void dispatchClaimRejectsInactiveSession() throws Exception {
+        checkDispatchClaim(true, true, false, true);
+    }
+
+    @Test
+    void dispatchClaimRejectsUnmappedBackend() throws Exception {
+        checkDispatchClaim(true, true, true, false);
+    }
 }
