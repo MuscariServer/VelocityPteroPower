@@ -1076,11 +1076,15 @@ public class PlayerConnectionHandler {
       // leave startingServers so players can re-queue without a full cold start
     } else {
       // Explicit timeout cancellation retains the original CANCEL policy.
-      waitingPlayers.computeIfPresent(targetServerName, (name, current) -> {
-        if (current != waiting || !current.isEmpty()) return current;
-        releaseObservedStartingState(name, observedGeneration);
-        return null;
-      });
+      // Acquire the startup monitor before the queue-map computation.
+      // Never acquire the startup monitor from inside a queue-map callback.
+      synchronized (startingServers) {
+        waitingPlayers.computeIfPresent(targetServerName, (name, current) -> {
+          if (current != waiting || !current.isEmpty()) return current;
+          releaseObservedStartingState(name, observedGeneration);
+          return null;
+        });
+      }
     }
   }
 
