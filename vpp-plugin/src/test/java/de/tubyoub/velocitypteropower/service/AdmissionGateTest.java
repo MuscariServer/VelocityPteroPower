@@ -102,4 +102,83 @@ class AdmissionGateTest {
         assertSame(registry.find(player, owner).orElseThrow(), result.entry());
         verifyNoInteractions(client);
     }
+
+    private void stubHeld() throws Exception {
+        when(client.acquireAdmission(eq(server), any(UUID.class))).thenReturn(Optional.of("a".repeat(32)));
+        when(client.releaseAdmission(eq(server), any(UUID.class), eq("a".repeat(32)))).thenReturn(true);
+    }
+
+    @Test void cancellationDuringAcquirePreventsAuthorizationAndRemovesEntry() throws Exception {
+        stubHeld();
+        var future = gate.acquire(enabled(), player, owner, "survival");
+        var cleanup = gate.cancel(player, owner);
+        tasks.remove().run();
+        assertEquals(CANCELLED, future.join().decision());
+        assertFalse(gate.isCurrentReservation(player, owner, future.join()));
+        assertEquals(1, registry.outstandingCount());
+        tasks.remove().run();
+        assertTrue(cleanup.join());
+        assertEquals(0, registry.outstandingCount());
+    }
+
+    @Test void heldResultBecomesInvalidWhenCancellationStarts() throws Exception {
+        stubHeld();
+        var future = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var result = future.join();
+        assertTrue(gate.isCurrentReservation(player, owner, result));
+        var cleanup = gate.cancel(player, owner);
+        assertFalse(gate.isCurrentReservation(player, owner, result));
+        tasks.remove().run();
+        assertTrue(cleanup.join());
+        assertEquals(0, registry.outstandingCount());
+    }
+
+    @Test void staleOwnerCannotCancelReplacementReservation() throws Exception {
+        stubHeld();
+        var first = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var cleanup = gate.cancel(player, owner);
+        tasks.remove().run();
+        assertTrue(cleanup.join());
+        var replacement = new Object();
+        var second = gate.acquire(enabled(), player, replacement, "survival");
+        tasks.remove().run();
+        assertTrue(gate.cancel(player, owner).join());
+        assertTrue(gate.isCurrentReservation(player, replacement, second.join()));
+        assertFalse(gate.isCurrentReservation(player, replacement, first.join()));
+        assertTrue(tasks.isEmpty());
+        verify(client, times(1)).releaseAdmission(any(), any(), any());
+    }
+
+    @Test void unsuccessfulCleanupRetainsEntryAndBlocksReplacement() throws Exception {
+        stubHeld();
+        when(client.releaseAdmission(eq(server), any(UUID.class), anyString())).thenReturn(false);
+        var future = gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var cleanup = gate.cancel(player, owner);
+        tasks.remove().run();
+        assertFalse(cleanup.join());
+        assertFalse(gate.isCurrentReservation(player, owner, future.join()));
+        assertEquals(1, registry.outstandingCount());
+        assertEquals(OUTSTANDING_ATTEMPT, gate.acquire(enabled(), player, new Object(), "survival").join().decision());
+    }
+
+    @Test void cancelledCallerFutureDoesNotPreventDeniedEntryCleanup() throws Exception {
+        when(client.acquireAdmission(eq(server), any(UUID.class))).thenReturn(Optional.empty());
+        var future = gate.acquire(enabled(), player, owner, "survival");
+        assertTrue(future.cancel(false));
+        tasks.remove().run();
+        assertEquals(0, registry.outstandingCount());
+    }
+
+    @Test void cancelledCleanupFutureDoesNotPreventRegistryRemoval() throws Exception {
+        stubHeld();
+        gate.acquire(enabled(), player, owner, "survival");
+        tasks.remove().run();
+        var cleanup = gate.cancel(player, owner);
+        assertTrue(cleanup.cancel(false));
+        tasks.remove().run();
+        assertEquals(0, registry.outstandingCount());
+    }
 }
