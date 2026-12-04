@@ -95,7 +95,11 @@ public class PlayerConnectionHandler {
   @Subscribe
   public void onVirtualPostLogin(PostLoginEvent event) {
     Player player = event.getPlayer();
-    if (configurationManager.isVirtualLimboInitialLoginEnabled() && player.isActive()) {
+    boolean coordinated = startupPowerSettings != null
+        && startupPowerSettings.mode()
+            == de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED;
+    if ((coordinated || configurationManager.isVirtualLimboInitialLoginEnabled())
+        && player.isActive()) {
       postLoginPlayers.put(player.getUniqueId(), player);
       if (!player.isActive()) {
         forgetVirtualAdmission(player);
