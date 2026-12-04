@@ -1,7 +1,5 @@
 name: Fork verification
 on:
-  push:
-    branches: ['feature/virtual-limbo-support']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -16,9 +14,31 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: maven
+          cache-dependency-path: '**/pom.xml'
       - name: Build and verify
         run: |
-          mvn -B -ntp -pl vpp-plugin -am clean verify
+          retry_maven() {
+            local attempt rc log
+            for attempt in 1 2 3; do
+              log=$(mktemp)
+              if "$@" > "$log" 2>&1; then
+                cat "$log"
+                rm -f "$log"
+                return 0
+              else
+                rc=$?
+              fi
+              cat "$log"
+              if [ "$attempt" -eq 3 ] || ! grep -Eq 'status code: 429|Too Many Requests' "$log"; then
+                rm -f "$log"
+                return "$rc"
+              fi
+              rm -f "$log"
+              sleep "$((attempt * 30))"
+            done
+          }
+          retry_maven mvn -B -ntp -U -pl vpp-plugin -am clean verify
       - uses: actions/upload-artifact@v4
         with:
           name: vpp-build
@@ -36,6 +56,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: maven
+          cache-dependency-path: '**/pom.xml'
       - uses: actions/checkout@v4
         with:
           repository: Naini0712/LimboAPI
@@ -67,10 +89,50 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon --max-workers=2 :api:jar
-          mvn -B -ntp install:install-file -Dfile=api/build/libs/api-1.2.0.jar -DgroupId=net.elytrium.limboapi -DartifactId=api -Dversion=1.2.0 -Dpackaging=jar -DgeneratePom=true
+          retry_maven() {
+            local attempt rc log
+            for attempt in 1 2 3; do
+              log=$(mktemp)
+              if "$@" > "$log" 2>&1; then
+                cat "$log"
+                rm -f "$log"
+                return 0
+              else
+                rc=$?
+              fi
+              cat "$log"
+              if [ "$attempt" -eq 3 ] || ! grep -Eq 'status code: 429|Too Many Requests' "$log"; then
+                rm -f "$log"
+                return "$rc"
+              fi
+              rm -f "$log"
+              sleep "$((attempt * 30))"
+            done
+          }
+          retry_maven mvn -B -ntp -U org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file -Dfile=api/build/libs/api-1.2.0.jar -DgroupId=net.elytrium.limboapi -DartifactId=api -Dversion=1.2.0 -Dpackaging=jar -DgeneratePom=true
       - name: Verify optional adapter
         run: |
-          mvn -B -ntp -Pvirtual-limbo,dev -pl vpp-plugin -am clean verify
+          retry_maven() {
+            local attempt rc log
+            for attempt in 1 2 3; do
+              log=$(mktemp)
+              if "$@" > "$log" 2>&1; then
+                cat "$log"
+                rm -f "$log"
+                return 0
+              else
+                rc=$?
+              fi
+              cat "$log"
+              if [ "$attempt" -eq 3 ] || ! grep -Eq 'status code: 429|Too Many Requests' "$log"; then
+                rm -f "$log"
+                return "$rc"
+              fi
+              rm -f "$log"
+              sleep "$((attempt * 30))"
+            done
+          }
+          retry_maven mvn -B -ntp -U -Pvirtual-limbo,dev -pl vpp-plugin -am clean verify
           jar tf vpp-plugin/target/*-shaded.jar > /tmp/vpp-jar-entries.txt
           grep -Fx 'de/tubyoub/velocitypteropower/service/LimboApiGateway.class' /tmp/vpp-jar-entries.txt
           if grep -q '^net/elytrium/limboapi/' /tmp/vpp-jar-entries.txt; then
