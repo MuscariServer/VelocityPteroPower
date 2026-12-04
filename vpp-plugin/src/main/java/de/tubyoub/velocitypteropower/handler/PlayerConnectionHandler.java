@@ -67,6 +67,7 @@ public class PlayerConnectionHandler {
   private final ComponentLogger logger;
   private final ConfigurationManager configurationManager;
   private final de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings startupPowerSettings;
+  private final de.tubyoub.velocitypteropower.service.AdmissionGate admissionGate;
   private final MessagesManager messagesManager;
   private final PanelAPIClient apiClient;
   private final RateLimitTracker rateLimitTracker;
@@ -151,11 +152,18 @@ public class PlayerConnectionHandler {
 
 
   public PlayerConnectionHandler(ProxyServer proxyServer, VelocityPteroPower plugin) {
+    this(proxyServer, plugin, null, plugin.getConfigurationManager().getPowerCoordinatorSettings());
+  }
+
+  public PlayerConnectionHandler(ProxyServer proxyServer, VelocityPteroPower plugin,
+      de.tubyoub.velocitypteropower.service.AdmissionGate admissionGate,
+      de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings startupPowerSettings) {
     this.proxyServer = proxyServer;
     this.plugin = plugin;
     this.logger = plugin.getFilteredLogger();
     this.configurationManager = plugin.getConfigurationManager();
-    this.startupPowerSettings = configurationManager.getPowerCoordinatorSettings();
+    this.startupPowerSettings = startupPowerSettings;
+    this.admissionGate = admissionGate;
     this.messagesManager = plugin.getMessagesManager();
     this.apiClient = plugin.getApiClient();
     this.rateLimitTracker = plugin.getRateLimitTracker();
