@@ -19,6 +19,8 @@ public final class AdmissionReservation {
     private final UUID requestId = UUID.randomUUID();
     private State state = State.NEW;
     private String token;
+    private boolean dispatchClaimed;
+    private boolean dispatchPending;
     private CompletableFuture<Boolean> acquisition;
     private CompletableFuture<Boolean> releaseOperation;
     private CompletableFuture<Boolean> cancellation;
@@ -35,6 +37,23 @@ public final class AdmissionReservation {
 
     public synchronized boolean isUsable() {
         return state == State.HELD && cancellation == null;
+    }
+
+    /** Claim one dispatch before invoking external connection code.
+     * Cleanup is deferred until the caller confirms that the dispatch has settled.
+     */
+    public synchronized boolean claimDispatch() {
+        if (!isUsable() || dispatchClaimed) return false;
+        dispatchClaimed = true;
+        dispatchPending = true;
+        return true;
+    }
+
+    /** Call only when the claimed connection attempt can no longer reach the backend. */
+    public synchronized void finishDispatch() {
+        if (!dispatchPending) return;
+        dispatchPending = false;
+        if (cancellation != null) finishCancellation(cancellation);
     }
 
     public UUID requestId() {
@@ -74,6 +93,7 @@ public final class AdmissionReservation {
         if (cancellation != null) return cancellation.copy();
         cancellation = new CompletableFuture<>();
         var result = cancellation;
+        if (dispatchPending) return result.copy();
         if (state == State.NEW) {
             state = State.DENIED;
             result.complete(true);
@@ -105,8 +125,8 @@ public final class AdmissionReservation {
         if (state == State.RELEASED || state == State.DENIED) {
             return CompletableFuture.completedFuture(true);
         }
-        if (state != State.HELD) {
-            return CompletableFuture.failedFuture(new IllegalStateException("Admission not held"));
+        if (state != State.HELD || dispatchPending) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Admission not releasable"));
         }
         state = State.RELEASING;
         String heldToken = token;
