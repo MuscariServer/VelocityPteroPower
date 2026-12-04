@@ -24,7 +24,25 @@ public final class AdmissionEventTask {
                         }
                         completion.accept(result);
                     } catch (RuntimeException failure) {
-                        continuation.resumeWithException(failure);
+                        // The callback may have acquired a reservation before failing.
+                        // Cancel only this attempt; never release a replacement reservation.
+                        if (result != null && result.entry() != null) {
+                            try {
+                                gate.cancelAttempt(player, owner, result).whenComplete((released, cleanupError) -> {
+                                    if (cleanupError != null && cleanupError != failure) {
+                                        failure.addSuppressed(cleanupError);
+                                    } else if (cleanupError == null && !Boolean.TRUE.equals(released)) {
+                                        failure.addSuppressed(new IllegalStateException("Admission cleanup not confirmed"));
+                                    }
+                                    continuation.resumeWithException(failure);
+                                });
+                            } catch (RuntimeException cleanupFailure) {
+                                if (cleanupFailure != failure) failure.addSuppressed(cleanupFailure);
+                                continuation.resumeWithException(failure);
+                            }
+                        } else {
+                            continuation.resumeWithException(failure);
+                        }
                         return;
                     }
                     continuation.resume();
