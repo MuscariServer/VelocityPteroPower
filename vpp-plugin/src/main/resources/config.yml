@@ -250,6 +250,20 @@ virtualLimbo:
   enabled: false
   initialLoginEnabled: false
 
+# Experimental MCAM power coordination settings.
+# Keep disabled until admission handling, reconciliation and deployment validation are complete.
+# Authentication is read from VPP_COORDINATOR_SECRET, not from this file.
+# Use a trusted private transport; never expose the coordinator publicly.
+# Map Velocity server names to full Pterodactyl server UUIDs, not short identifiers.
+# Restart the proxy after changing these settings.
+powerCoordinator:
+  enabled: false
+  url: ""
+  serverUuids: {}
+  # Example mapping (replace the example UUID with the verified panel UUID):
+  # serverUuids:
+  #   survival: "12345678-1234-1234-1234-123456789abc"
+
 # Multi-lobby/limbo balancer settings
 lobbyBalancer:
   # Enable the built-in balancer logic provided by VPP. If you plan to use an external addon that registers a RoutingProvider,
