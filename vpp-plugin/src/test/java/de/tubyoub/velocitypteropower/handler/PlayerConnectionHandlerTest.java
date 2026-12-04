@@ -33,6 +33,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import de.tubyoub.velocitypteropower.service.AdmissionGate;
+import de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings;
+import java.util.concurrent.CompletableFuture;
 
 class PlayerConnectionHandlerTest {
 
@@ -220,10 +225,14 @@ class PlayerConnectionHandlerTest {
     }
 
     private PlayerConnectionHandler coordinatedHandler() {
+        return coordinatedHandler(mock(AdmissionGate.class));
+    }
+
+    private PlayerConnectionHandler coordinatedHandler(AdmissionGate gate) {
         var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);
         when(settings.mode()).thenReturn(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED);
         return new PlayerConnectionHandler(proxy, plugin,
-                mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class), settings);
+                gate, settings);
     }
 
     private com.velocitypowered.api.proxy.Player session(UUID id) {
@@ -285,5 +294,64 @@ class PlayerConnectionHandlerTest {
         when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
         postLogin(handler, player);
         assertThat(admitted(handler, player)).isFalse();
+    }
+
+    private void disconnect(PlayerConnectionHandler target, com.velocitypowered.api.proxy.Player player) {
+        var event = mock(com.velocitypowered.api.event.connection.DisconnectEvent.class);
+        when(event.getPlayer()).thenReturn(player);
+        target.onVirtualDisconnect(event);
+    }
+
+    @Test
+    void disconnectCancelsExactOwnerWithoutWaitingForCleanup() throws Exception {
+        var gate = mock(AdmissionGate.class);
+        var target = coordinatedHandler(gate);
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var cleanup = new CompletableFuture<Boolean>();
+        when(gate.cancel(player.getUniqueId(), player)).thenReturn(cleanup);
+        try {
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                    java.time.Duration.ofSeconds(5), () -> disconnect(target, player));
+            verify(gate).cancel(player.getUniqueId(), player);
+            assertThat(cleanup.isDone()).isFalse();
+            assertThat(admitted(target, player)).isFalse();
+        } finally {
+            cleanup.complete(true);
+        }
+    }
+
+    @Test
+    void disabledCoordinatorDoesNotCancelOnDisconnect() {
+        var gate = mock(AdmissionGate.class);
+        var target = new PlayerConnectionHandler(proxy, plugin, gate, PowerCoordinatorSettings.disabled());
+        disconnect(target, session(UUID.randomUUID()));
+        verifyNoInteractions(gate);
+    }
+
+    @Test
+    void invalidCoordinatorDoesNotCancelOnDisconnect() {
+        var gate = mock(AdmissionGate.class);
+        var target = new PlayerConnectionHandler(proxy, plugin, gate, PowerCoordinatorSettings.invalid());
+        disconnect(target, session(UUID.randomUUID()));
+        verifyNoInteractions(gate);
+    }
+
+    @Test
+    void staleDisconnectCancelsOnlyOldOwner() throws Exception {
+        var gate = mock(AdmissionGate.class);
+        var target = coordinatedHandler(gate);
+        UUID id = UUID.randomUUID();
+        var old = session(id);
+        var replacement = session(id);
+        postLogin(target, old);
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(replacement));
+        postLogin(target, replacement);
+        when(gate.cancel(id, old)).thenReturn(CompletableFuture.completedFuture(true));
+        disconnect(target, old);
+        verify(gate).cancel(id, old);
+        org.mockito.Mockito.verifyNoMoreInteractions(gate);
+        assertThat(admitted(target, replacement)).isTrue();
     }
 }
