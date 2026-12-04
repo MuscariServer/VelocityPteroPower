@@ -11,6 +11,9 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -138,5 +141,74 @@ class PowerCoordinatorClientTest {
                     () -> new PowerCoordinatorClient(URI.create(invalid), SECRET));
         }
         assertThrows(IllegalArgumentException.class, () -> new PowerCoordinatorClient(uri, "short"));
+    }
+
+    @Test void stalledResponseBodyTimesOut() throws Exception {
+        var sent = new CountDownLatch(1);
+        var unblock = new CountDownLatch(1);
+        installStalledResponse(sent, unblock);
+        try {
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () ->
+                    assertThrows(IOException.class, () -> client.acquireAdmission(serverId, requestId)));
+            assertEquals(0, sent.getCount(), "Response body must have started");
+        } finally {
+            unblock.countDown();
+        }
+    }
+
+    @Test void interruptedBodyWaitTerminatesCaller() throws Exception {
+        var sent = new CountDownLatch(1);
+        var unblock = new CountDownLatch(1);
+        installStalledResponse(sent, unblock);
+        var failure = new AtomicReference<Throwable>();
+        var caller = new Thread(() -> {
+            try {
+                client.acquireAdmission(serverId, requestId);
+                failure.set(new AssertionError("Unexpected successful response"));
+            } catch (Throwable error) {
+                failure.set(error);
+            }
+        });
+        caller.setDaemon(true);
+        caller.start();
+        try {
+            assertTrue(sent.await(4, TimeUnit.SECONDS));
+            caller.interrupt();
+            caller.join(2000);
+            assertFalse(caller.isAlive());
+            assertInstanceOf(InterruptedException.class, failure.get());
+        } finally {
+            unblock.countDown();
+            caller.interrupt();
+        }
+    }
+
+    @Test void responseSizeBoundaryIsEnforced() throws Exception {
+        String valid = "{\"token\":\"" + TOKEN + "\"}";
+        response = valid + " ".repeat(4096 - valid.length());
+        assertEquals(TOKEN, client.acquireAdmission(serverId, requestId).orElseThrow());
+        response += " ";
+        assertThrows(IOException.class, () -> client.acquireAdmission(serverId, requestId));
+    }
+
+    private void installStalledResponse(CountDownLatch sent, CountDownLatch unblock) {
+        server.removeContext("/");
+        server.createContext("/", exchange -> {
+            try {
+                exchange.getRequestBody().readAllBytes();
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, 64);
+                exchange.getResponseBody().write('{');
+                exchange.getResponseBody().flush();
+                sent.countDown();
+                try {
+                    unblock.await(15, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            } finally {
+                exchange.close();
+            }
+        });
     }
 }
