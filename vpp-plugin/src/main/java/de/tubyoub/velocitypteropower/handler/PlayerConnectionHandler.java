@@ -19,6 +19,8 @@ import de.tubyoub.velocitypteropower.manager.MessageKey;
 import de.tubyoub.velocitypteropower.manager.MessagesManager;
 import de.tubyoub.velocitypteropower.model.PteroServerInfo;
 import de.tubyoub.velocitypteropower.service.LimboReason;
+import de.tubyoub.velocitypteropower.service.AdmissionEventTask;
+import de.tubyoub.velocitypteropower.service.AdmissionGate;
 import de.tubyoub.velocitypteropower.util.RateLimitTracker;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -308,6 +310,28 @@ public class PlayerConnectionHandler {
     }
     onServerPreConnect(event);
     return null;
+  }
+
+  /**
+   * Prepare a fail-closed asynchronous admission event for the original route.
+   * The caller must own the full reservation lifecycle before using this task.
+   * Until then the subscribed event retains its activation guard.
+   */
+  private EventTask prepareAdmissionEvent(ServerPreConnectEvent event,
+      java.util.function.Consumer<AdmissionGate.Result> completion) {
+    Player player = event.getPlayer();
+    RegisteredServer target = event.getOriginalServer();
+    boolean originalRouteAllowed = event.getResult().isAllowed()
+        && event.getResult().getServer().filter(target::equals).isPresent();
+    event.setResult(ServerPreConnectEvent.ServerResult.denied());
+    if (!originalRouteAllowed || admissionGate == null || startupPowerSettings == null
+        || startupPowerSettings.mode()
+            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
+        || postLoginPlayers.get(player.getUniqueId()) != player) {
+      return null;
+    }
+    return AdmissionEventTask.acquire(admissionGate, startupPowerSettings,
+        player.getUniqueId(), player, target.getServerInfo().getName(), completion);
   }
 
   // Retain the synchronous entry point for legacy callers and existing tests.
