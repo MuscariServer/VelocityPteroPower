@@ -152,7 +152,8 @@ public class VelocityPteroPower {
         }
 
         this.serverLifecycleManager = new ServerLifecycleManager(proxyServer, this);
-        this.playerConnectionHandler = new PlayerConnectionHandler(proxyServer, this);
+        this.playerConnectionHandler = new PlayerConnectionHandler(proxyServer, this,
+                admissionGate, startupCoordinatorSettings);
         this.serverSwitchListener = new ServerSwitchListener(this, serverLifecycleManager);
         // Initialize and optionally start built-in lobby/limbo balancer (controlled solely by config)
         boolean enableBuiltin = configurationManager.isBuiltinLobbyBalancerEnabled();
