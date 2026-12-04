@@ -357,7 +357,15 @@ public class PlayerConnectionHandler {
       return null;
     }
     return AdmissionEventTask.acquire(admissionGate, startupPowerSettings,
-        player.getUniqueId(), player, target.getServerInfo().getName(), completion);
+        player.getUniqueId(), player, target.getServerInfo().getName(), result -> {
+          // Disconnect may have cancelled before the registry entry existed.
+          // Recheck after acquisition and let the event bridge cancel this exact
+          // attempt before resuming the denied event.
+          if (!hasVirtualPostLoginAdmission(player)) {
+            throw new IllegalStateException("Player session ended during admission");
+          }
+          completion.accept(result);
+        });
   }
 
   /**
