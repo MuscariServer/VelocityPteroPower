@@ -89,4 +89,32 @@ class AdmissionRegistryTest {
         assertNotEquals(first.reservation().requestId(), second.reservation().requestId());
         assertEquals(2, registry.outstandingCount());
     }
+
+    @Test void terminalCleanupDoesNotHoldRegistryWhileWaitingForReservation() throws Exception {
+        var entry = begin();
+        assertTrue(entry.reservation().cancel().join());
+        var cleanup = new java.util.concurrent.FutureTask<Boolean>(
+                () -> registry.forgetTerminal(player, entry));
+        var lookup = new java.util.concurrent.FutureTask<Optional<AdmissionRegistry.Entry>>(
+                () -> registry.find(player, owner));
+        var cleanupThread = new Thread(cleanup, "registry-cleanup-test");
+        var lookupThread = new Thread(lookup, "registry-lookup-test");
+        cleanupThread.setDaemon(true);
+        lookupThread.setDaemon(true);
+        synchronized (entry.reservation()) {
+            cleanupThread.start();
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (cleanupThread.getState() != Thread.State.BLOCKED
+                    && !cleanup.isDone() && System.nanoTime() < deadline) {
+                Thread.sleep(1);
+            }
+            assertEquals(Thread.State.BLOCKED, cleanupThread.getState());
+            lookupThread.start();
+            // The lookup must finish even though cleanup cannot read reservation state.
+            assertSame(entry, lookup.get(5, java.util.concurrent.TimeUnit.SECONDS).orElseThrow());
+            assertFalse(cleanup.isDone());
+        }
+        assertTrue(cleanup.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(0, registry.outstandingCount());
+    }
 }
