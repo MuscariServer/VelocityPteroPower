@@ -354,4 +354,69 @@ class PlayerConnectionHandlerTest {
         org.mockito.Mockito.verifyNoMoreInteractions(gate);
         assertThat(admitted(target, replacement)).isTrue();
     }
+
+    private void lateAdmissionAfterSessionEnds(boolean reconnect, boolean disconnectBeforeAcquire) throws Exception {
+        var gate = mock(AdmissionGate.class);
+        var target = coordinatedHandler(gate);
+        UUID id = UUID.randomUUID();
+        var player = session(id);
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var server = mock(com.velocitypowered.api.proxy.server.RegisteredServer.class);
+        when(server.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
+                "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
+        var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
+        var pending = new CompletableFuture<AdmissionGate.Result>();
+        var cleanup = new CompletableFuture<Boolean>();
+        var result = new AdmissionGate.Result(AdmissionGate.Decision.RESERVED,
+                mock(de.tubyoub.velocitypteropower.service.AdmissionRegistry.Entry.class));
+        when(gate.acquire(any(PowerCoordinatorSettings.class), org.mockito.ArgumentMatchers.eq(id),
+                org.mockito.ArgumentMatchers.same(player), org.mockito.ArgumentMatchers.eq("survival")))
+                .thenReturn(pending);
+        when(gate.cancel(id, player)).thenReturn(CompletableFuture.completedFuture(true));
+        when(gate.cancelAttempt(id, player, result)).thenReturn(cleanup);
+        var observed = new ArrayList<AdmissionGate.Result>();
+        Method prepare = PlayerConnectionHandler.class.getDeclaredMethod("prepareAdmissionEvent",
+                com.velocitypowered.api.event.player.ServerPreConnectEvent.class, java.util.function.Consumer.class);
+        prepare.setAccessible(true);
+        var task = (com.velocitypowered.api.event.EventTask) prepare.invoke(target, event,
+                (java.util.function.Consumer<AdmissionGate.Result>) observed::add);
+        assertThat(task).isNotNull();
+        assertThat(event.getResult().isAllowed()).isFalse();
+        var continuation = mock(com.velocitypowered.api.event.Continuation.class);
+        if (!disconnectBeforeAcquire) task.execute(continuation);
+        disconnect(target, player);
+        when(player.isActive()).thenReturn(false);
+        when(proxy.getPlayer(id)).thenReturn(Optional.empty());
+        if (reconnect) {
+            var replacement = session(id);
+            when(proxy.getPlayer(id)).thenReturn(Optional.of(replacement));
+            postLogin(target, replacement);
+            assertThat(admitted(target, replacement)).isTrue();
+        }
+        if (disconnectBeforeAcquire) task.execute(continuation);
+        pending.complete(result);
+        verify(gate).cancelAttempt(id, player, result);
+        assertThat(observed).isEmpty();
+        verifyNoInteractions(continuation);
+        cleanup.complete(true);
+        verify(continuation).resumeWithException(any(IllegalStateException.class));
+        org.mockito.Mockito.verifyNoMoreInteractions(continuation);
+        assertThat(event.getResult().isAllowed()).isFalse();
+    }
+
+    @Test
+    void lateReservationAfterDisconnectIsCancelled() throws Exception {
+        lateAdmissionAfterSessionEnds(false, false);
+    }
+
+    @Test
+    void lateReservationAfterReplacementLoginIsCancelled() throws Exception {
+        lateAdmissionAfterSessionEnds(true, false);
+    }
+
+    @Test
+    void disconnectBeforeTaskExecutionStillCleansLateReservation() throws Exception {
+        lateAdmissionAfterSessionEnds(false, true);
+    }
 }
