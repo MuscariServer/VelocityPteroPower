@@ -107,7 +107,7 @@ public final class AdmissionReservation {
         state = State.RELEASING;
         String heldToken = token;
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            releaseOperation = CompletableFuture.supplyAsync(() -> {
                 try {
                     boolean released = client.releaseAdmission(server, requestId, heldToken);
                     synchronized (this) {
@@ -124,6 +124,7 @@ public final class AdmissionReservation {
                     throw uncertain(e);
                 }
             }, worker);
+            return releaseOperation.copy();
         } catch (RuntimeException e) {
             state = State.UNCERTAIN;
             return CompletableFuture.failedFuture(e);
