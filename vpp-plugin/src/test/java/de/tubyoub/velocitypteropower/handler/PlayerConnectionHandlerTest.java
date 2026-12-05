@@ -1075,4 +1075,40 @@ class PlayerConnectionHandlerTest {
         assertThat(settleUnstarted(target, player, "survival")).isTrue();
         verify(claim).finish();
     }
+
+    @Test
+    void failedStatusCallbackDoesNotReleaseTrackedAdmission() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
+        var result = mock(com.velocitypowered.api.proxy.ConnectionRequestBuilder.Result.class);
+        when(result.getStatus()).thenReturn(
+                com.velocitypowered.api.proxy.ConnectionRequestBuilder.Status.CONNECTION_CANCELLED);
+        assertThat(observeOutcome(target, player, "survival", result, null)).isTrue();
+        assertThat(settleUnstarted(target, player, "survival")).isFalse();
+        verifyNoInteractions(claim);
+    }
+
+    @Test
+    void successCallbackDoesNotPrematurelyReleaseTrackedAdmission() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
+        var result = mock(com.velocitypowered.api.proxy.ConnectionRequestBuilder.Result.class);
+        when(result.getStatus()).thenReturn(
+                com.velocitypowered.api.proxy.ConnectionRequestBuilder.Status.SUCCESS);
+        assertThat(observeOutcome(target, player, "survival", result, null)).isTrue();
+        verifyNoInteractions(claim);
+        confirmDispatch(target, player, "survival");
+        verify(claim).finish();
+    }
 }
