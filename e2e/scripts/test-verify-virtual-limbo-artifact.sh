@@ -33,4 +33,15 @@ if bash "$checker" "$tmp/embedded.zip" > "$tmp/error.log" 2>&1; then
   echo "ERROR: embedded LimboAPI accepted" >&2
   exit 1
 fi
-echo "PASS: valid artifact accepted; missing adapter, multiple JARs and embedded dependency rejected"
+# Reject corrupt ZIP archives before attempting extraction.
+printf 'not a zip archive' > "$tmp/corrupt.zip"
+if bash "$checker" "$tmp/corrupt.zip" > "$tmp/error.log" 2>&1; then
+  echo "ERROR: corrupt archive accepted" >&2
+  exit 1
+fi
+# Reject malformed provenance input rather than suggesting it was verified.
+if bash "$checker" "$tmp/good.zip" 'not-a-commit' > "$tmp/error.log" 2>&1; then
+  echo "ERROR: malformed commit SHA accepted" >&2
+  exit 1
+fi
+echo "PASS: valid artifact accepted; invalid packages and malformed commit input rejected"
