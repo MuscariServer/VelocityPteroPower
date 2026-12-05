@@ -176,6 +176,65 @@ class PlayerConnectionScenariosTest {
         return new PlayerConnectionHandler(proxy, plugin);
     }
 
+    private void assertInitialRejection(PlayerConnectionHandler h, MessageKey key) {
+        Player alice = player("Alice");
+        ServerPreConnectEvent ev = switchTo(alice, survival, null);
+        h.onServerPreConnect(ev);
+        assertThat(ev.getResult().isAllowed()).isFalse();
+        assertThat(sentKeys).contains(key);
+        verify(alice).disconnect(Component.text("msg"));
+        verify(alice, never()).sendMessage(any(Component.class));
+        verify(api, never()).powerServer(anyString(), any());
+        assertThat(waiting).doesNotContainKey("survival");
+    }
+
+    @Test
+    void initialMaintenanceRejectionDisconnectsWithReason() {
+        var maint = mock(de.tubyoub.velocitypteropower.service.MaintenanceCoordinator.class);
+        when(maint.evaluate(any(Player.class), eq("survival"))).thenReturn(
+                de.tubyoub.vpp.api.maintenance.MaintenanceDecision.block("test", "maintenance"));
+        when(plugin.getMaintenanceCoordinator()).thenReturn(maint);
+        when(balancer.pickLimbo()).thenReturn(Optional.empty());
+        assertInitialRejection(handler(), MessageKey.CONNECT_MAINTENANCE_BLOCKED);
+    }
+
+    @Test
+    void initialPasswordRejectionDisconnectsWithReason() {
+        var passwords = mock(de.tubyoub.velocitypteropower.service.StartPasswordService.class);
+        when(passwords.requiresPassword("survival")).thenReturn(true);
+        when(plugin.getStartPasswordService()).thenReturn(passwords);
+        assertInitialRejection(handler(), MessageKey.CONNECT_PASSWORD_REQUIRED);
+    }
+
+    @Test
+    void initialRateLimitRejectionDisconnectsWithReason() {
+        when(rateLimit.canMakeRequest()).thenReturn(false);
+        assertInitialRejection(handler(), MessageKey.CONNECT_ERROR_RATE_LIMITED);
+    }
+
+    @Test
+    void initialCapacityRejectionDisconnectsWithReason() {
+        capFull(2);
+        when(config.isQueueWhenMaxOnline()).thenReturn(false);
+        assertInitialRejection(handler(), MessageKey.CONNECT_MAX_ONLINE_REACHED);
+    }
+
+    @Test
+    void maintenanceSwitchRejectionKeepsExistingConnection() {
+        var maint = mock(de.tubyoub.velocitypteropower.service.MaintenanceCoordinator.class);
+        when(maint.evaluate(any(Player.class), eq("survival"))).thenReturn(
+                de.tubyoub.vpp.api.maintenance.MaintenanceDecision.block("test", "maintenance"));
+        when(plugin.getMaintenanceCoordinator()).thenReturn(maint);
+        when(balancer.pickLimbo()).thenReturn(Optional.empty());
+        Player alice = player("Alice");
+        ServerPreConnectEvent ev = switchTo(alice, survival, lobby);
+        handler().onServerPreConnect(ev);
+        assertThat(ev.getResult().isAllowed()).isFalse();
+        verify(alice).sendMessage(Component.text("msg"));
+        verify(alice, never()).disconnect(any(Component.class));
+        verify(api, never()).powerServer(anyString(), any());
+    }
+
     // ---------------------------------------------------------------- caps
 
     private void capFull(int online) {
