@@ -123,6 +123,19 @@ public class PlayerConnectionHandler {
   }
 
   /**
+   * A backend connection may be initiated only after an exact tracked dispatch
+   * has atomically entered its started state. The caller must invoke the
+   * connection operation immediately after a successful return, without any
+   * intervening asynchronous wait. This does not itself initiate a connection.
+   */
+  private boolean authorizeTrackedConnectionStart(Player player, RegisteredServer backend) {
+    if (player == null || backend == null || !player.isActive()) return false;
+    String target = backend.getServerInfo().getName();
+    if (proxyServer.getServer(target).orElse(null) != backend) return false;
+    return markCoordinatedDispatchStarted(player, target);
+  }
+
+  /**
    * Register a claimed dispatch, or settle it once it is certain no connection
    * was started. Never discard an untracked claim without finishing it.
    * The caller must not invoke this after a connection attempt may have begun.
