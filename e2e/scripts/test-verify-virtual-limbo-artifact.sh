@@ -87,6 +87,21 @@ for archive in absolute backslash; do
     exit 1
   fi
 done
+# ZIP files can contain duplicate filenames with different bytes; reject ambiguity.
+python3 - "$tmp/duplicate.zip" "$tmp/good-shaded.jar" <<'PY'
+import sys
+import warnings
+import zipfile
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", UserWarning)
+    with zipfile.ZipFile(sys.argv[1], "w") as archive:
+        archive.write(sys.argv[2], arcname="good-shaded.jar")
+        archive.write(sys.argv[2], arcname="good-shaded.jar")
+PY
+if bash "$checker" "$tmp/duplicate.zip" > "$tmp/error.log" 2>&1; then
+  echo "ERROR: duplicate ZIP entry accepted" >&2
+  exit 1
+fi
 # Reject corrupt ZIP archives before attempting extraction.
 printf 'not a zip archive' > "$tmp/corrupt.zip"
 if bash "$checker" "$tmp/corrupt.zip" > "$tmp/error.log" 2>&1; then
