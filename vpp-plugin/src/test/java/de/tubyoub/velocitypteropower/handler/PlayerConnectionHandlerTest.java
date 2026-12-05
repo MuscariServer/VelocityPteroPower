@@ -927,4 +927,80 @@ class PlayerConnectionHandlerTest {
         when(proxy.getServer("survival")).thenReturn(Optional.of(backend));
         assertThat(authorizeStart(target, player, backend)).isFalse();
     }
+
+    private boolean settleFailed(PlayerConnectionHandler target,
+                                 com.velocitypowered.api.proxy.Player player,
+                                 String backend) throws Exception {
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "settleDefinitivelyFailedCoordinatedDispatch",
+                com.velocitypowered.api.proxy.Player.class, String.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(target, player, backend);
+    }
+
+    @Test
+    void definitivelyFailedStartedDispatchIsSettledOnlyOnce() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
+        assertThat(settleFailed(target, player, "survival")).isTrue();
+        assertThat(settleFailed(target, player, "survival")).isFalse();
+        verify(claim).finish();
+    }
+
+    @Test
+    void unstartedDispatchCannotBeSettledAsFailedConnection() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(settleFailed(target, player, "survival")).isFalse();
+        verifyNoInteractions(claim);
+        assertThat(settleUnstarted(target, player, "survival")).isTrue();
+        verify(claim).finish();
+    }
+
+    @Test
+    void replacementSessionCannotSettleFailedOriginalDispatch() throws Exception {
+        var target = coordinatedHandler();
+        UUID id = UUID.randomUUID();
+        var original = session(id);
+        var replacement = session(id);
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(original));
+        postLogin(target, original);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, original, "survival", claim)).isTrue();
+        assertThat(markStarted(target, original, "survival")).isTrue();
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(replacement));
+        postLogin(target, replacement);
+        assertThat(settleFailed(target, replacement, "survival")).isFalse();
+        verifyNoInteractions(claim);
+        assertThat(settleFailed(target, original, "survival")).isTrue();
+        verify(claim).finish();
+    }
+
+    @Test
+    void wrongBackendCannotSettleFailedStartedDispatch() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
+        assertThat(settleFailed(target, player, "lobby")).isFalse();
+        verifyNoInteractions(claim);
+        assertThat(settleFailed(target, player, "survival")).isTrue();
+        verify(claim).finish();
+    }
 }
