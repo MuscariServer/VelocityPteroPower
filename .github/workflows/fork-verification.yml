@@ -177,9 +177,12 @@ jobs:
       - name: Verify exact uploaded artifact contents
         run: |
           set -euo pipefail
-          test -f /tmp/published-virtual-limbo/virtual-limbo-build.sha
-          test "$(cat /tmp/published-virtual-limbo/virtual-limbo-build.sha)" = "$GITHUB_SHA"
+          mapfile -d '' manifests < <(find /tmp/published-virtual-limbo -type f -name virtual-limbo-build.sha -print0)
           mapfile -d '' jars < <(find /tmp/published-virtual-limbo -type f -name '*-shaded.jar' -print0)
+          test "${#manifests[@]}" -eq 1
           test "${#jars[@]}" -eq 1
-          (cd /tmp/published-virtual-limbo && zip -q /tmp/published-virtual-limbo.zip "$(basename "${jars[0]}")" virtual-limbo-build.sha)
+          test "$(cat "${manifests[0]}")" = "$GITHUB_SHA"
+          mkdir -p /tmp/published-virtual-limbo-flat
+          cp "${manifests[0]}" "${jars[0]}" /tmp/published-virtual-limbo-flat/
+          (cd /tmp/published-virtual-limbo-flat && zip -q /tmp/published-virtual-limbo.zip ./*-shaded.jar virtual-limbo-build.sha)
           bash e2e/scripts/verify-virtual-limbo-artifact.sh /tmp/published-virtual-limbo.zip "$GITHUB_SHA"
