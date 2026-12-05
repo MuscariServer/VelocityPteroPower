@@ -846,4 +846,85 @@ class PlayerConnectionHandlerTest {
         assertThat(settleUnstarted(target, original, "survival")).isTrue();
         verify(claim).finish();
     }
+
+    private boolean authorizeStart(PlayerConnectionHandler target,
+                                   com.velocitypowered.api.proxy.Player player,
+                                   com.velocitypowered.api.proxy.server.RegisteredServer backend)
+            throws Exception {
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "authorizeTrackedConnectionStart",
+                com.velocitypowered.api.proxy.Player.class,
+                com.velocitypowered.api.proxy.server.RegisteredServer.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(target, player, backend);
+    }
+
+    private com.velocitypowered.api.proxy.server.RegisteredServer registeredBackend() {
+        var backend = mock(com.velocitypowered.api.proxy.server.RegisteredServer.class);
+        when(backend.getServerInfo()).thenReturn(
+                new com.velocitypowered.api.proxy.server.ServerInfo(
+                        "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
+        return backend;
+    }
+
+    @Test
+    void exactRegisteredBackendAuthorizesOnlyOneConnectionStart() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var backend = registeredBackend();
+        when(proxy.getServer("survival")).thenReturn(Optional.of(backend));
+        var claim = mock(AdmissionGate.Dispatch.class);
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(authorizeStart(target, player, backend)).isTrue();
+        assertThat(authorizeStart(target, player, backend)).isFalse();
+        assertThat(settleUnstarted(target, player, "survival")).isFalse();
+        verifyNoInteractions(claim);
+    }
+
+    @Test
+    void unregisteredBackendCannotAuthorizeConnectionStart() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var backend = registeredBackend();
+        var other = registeredBackend();
+        when(proxy.getServer("survival")).thenReturn(Optional.of(other));
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(authorizeStart(target, player, backend)).isFalse();
+        assertThat(settleUnstarted(target, player, "survival")).isTrue();
+        verify(claim).finish();
+    }
+
+    @Test
+    void inactiveSessionCannotAuthorizeConnectionStart() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var backend = registeredBackend();
+        when(proxy.getServer("survival")).thenReturn(Optional.of(backend));
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        when(player.isActive()).thenReturn(false);
+        assertThat(authorizeStart(target, player, backend)).isFalse();
+        assertThat(settleUnstarted(target, player, "survival")).isTrue();
+        verify(claim).finish();
+    }
+
+    @Test
+    void noTrackedDispatchCannotAuthorizeConnectionStart() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var backend = registeredBackend();
+        when(proxy.getServer("survival")).thenReturn(Optional.of(backend));
+        assertThat(authorizeStart(target, player, backend)).isFalse();
+    }
 }
