@@ -185,6 +185,32 @@ public class PlayerConnectionHandler {
   }
 
   /**
+   * Finish a started dispatch only after the connection attempt has completed
+   * with a definitive failure and cannot subsequently reach the backend.
+   * A timeout, disconnect, or unknown callback outcome is NOT sufficient proof.
+   * Callers must not use this for attempts that may still be in flight.
+   */
+  private boolean settleDefinitivelyFailedCoordinatedDispatch(Player player, String target) {
+    if (player == null || target == null) return false;
+    UUID id = player.getUniqueId();
+    CoordinatedDispatch tracked = coordinatedDispatches.get(id);
+    if (tracked == null || tracked.owner() != player
+        || !tracked.target().equalsIgnoreCase(target)
+        || !tracked.startedOrSettled().get()) return false;
+    if (!coordinatedDispatches.remove(id, tracked)) return false;
+    try {
+      tracked.claim().finish().whenComplete((released, failure) -> {
+        if (failure != null || !Boolean.TRUE.equals(released)) {
+          logger.warn("Failed backend dispatch release was not confirmed for {}", id);
+        }
+      });
+    } catch (RuntimeException failure) {
+      logger.warn("Failed backend dispatch release failed for {}: {}", id, failure.toString());
+    }
+    return true;
+  }
+
+  /**
    * Only a confirmed join of the exact player and backend can finish a claim.
    * A disconnect alone is not proof that a pending connection cannot arrive.
    */
