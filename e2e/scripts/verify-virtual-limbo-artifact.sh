@@ -39,3 +39,6 @@ echo "PASS: optional adapter present; no bundled LimboAPI classes"
 echo "JAR: $(basename "$plugin")"
 sha256sum "$plugin"
 echo "Install only on an isolated test Velocity proxy together with the matching LimboAPI."
+
+# Never treat an artifact as proof that the required runtime dependency is installed.
+echo "NOTE: This verifies packaging only; it does not test Velocity startup or player login."
