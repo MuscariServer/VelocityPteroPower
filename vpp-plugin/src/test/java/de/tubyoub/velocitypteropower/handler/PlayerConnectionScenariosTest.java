@@ -746,6 +746,42 @@ class PlayerConnectionScenariosTest {
     }
 
     @Test
+    void initialVirtualHoldingRequiresPostLoginAndCorrectProtocolState() throws Exception {
+        when(config.isVirtualLimboInitialLoginEnabled()).thenReturn(true);
+        Player alice = player("Alice");
+        when(alice.getProtocolVersion()).thenReturn(
+                com.velocitypowered.api.network.ProtocolVersion.MINECRAFT_1_20_2);
+        when(alice.getProtocolState()).thenReturn(
+                com.velocitypowered.api.network.ProtocolState.CONFIGURATION);
+        PlayerConnectionHandler connectionHandler = handler();
+        connectionHandler.setVirtualLimboCoordinator(
+                mock(de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator.class));
+        Method eligible = PlayerConnectionHandler.class.getDeclaredMethod(
+                "isInitialVirtualHoldingEligible", ServerPreConnectEvent.class, Player.class);
+        eligible.setAccessible(true);
+        ServerPreConnectEvent event = switchTo(alice, survival, null);
+
+        // A pre-login connection must never enter the virtual world.
+        assertThat((boolean) eligible.invoke(connectionHandler, event, alice)).isFalse();
+
+        var login = mock(com.velocitypowered.api.event.connection.PostLoginEvent.class);
+        when(login.getPlayer()).thenReturn(alice);
+        connectionHandler.onVirtualPostLogin(login);
+        assertThat((boolean) eligible.invoke(connectionHandler, event, alice)).isTrue();
+
+        // Modern clients must still be in CONFIGURATION during initial admission.
+        when(alice.getProtocolState()).thenReturn(
+                com.velocitypowered.api.network.ProtocolState.PLAY);
+        assertThat((boolean) eligible.invoke(connectionHandler, event, alice)).isFalse();
+
+        // An earlier plugin's denial must not be overridden by virtual waiting.
+        when(alice.getProtocolState()).thenReturn(
+                com.velocitypowered.api.network.ProtocolState.CONFIGURATION);
+        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        assertThat((boolean) eligible.invoke(connectionHandler, event, alice)).isFalse();
+    }
+
+    @Test
     void concurrentInitialJoinsClaimOnlyOneColdStart() {
         // Both players arrive without a previous backend while the target is offline.
         // The second join must observe the existing start claim rather than
