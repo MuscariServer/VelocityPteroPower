@@ -820,6 +820,12 @@ public class PlayerConnectionHandler {
    */
   private boolean tryVirtualHolding(ServerPreConnectEvent event, Player player,
       String serverName, PteroServerInfo serverInfo) {
+    return tryVirtualHolding(event, player, serverName, serverInfo,
+        MessageKey.CONNECT_SERVER_STARTING);
+  }
+
+  private boolean tryVirtualHolding(ServerPreConnectEvent event, Player player,
+      String serverName, PteroServerInfo serverInfo, MessageKey waitingMessage) {
     var coordinator = virtualLimbo;
     boolean initial = isInitialVirtualHoldingEligible(event, player);
     // Virtual waiting is independent of the physical holding-server setting.
@@ -879,7 +885,7 @@ public class PlayerConnectionHandler {
           }
         }).delay(30, TimeUnit.SECONDS).schedule();
       }
-      player.sendMessage(messagesManager.prefixed(MessageKey.CONNECT_SERVER_STARTING, "server", serverName));
+      player.sendMessage(messagesManager.prefixed(waitingMessage, "server", serverName));
     }
     return true;
   }
@@ -964,6 +970,8 @@ public class PlayerConnectionHandler {
         int effectiveCap = Math.max(0, maxOnline - configurationManager.getMaxOnlineReservations());
         if (onlineCount >= effectiveCap && onlineCount != -1) {
           if (configurationManager.isQueueWhenMaxOnline()) {
+            if (tryVirtualHolding(event, player, serverName, serverInfo,
+                MessageKey.CONNECT_CAPACITY_QUEUED)) return;
             player.sendMessage(
                 messagesManager.prefixed(
                     MessageKey.CONNECT_CAPACITY_QUEUED, "server", serverName));
