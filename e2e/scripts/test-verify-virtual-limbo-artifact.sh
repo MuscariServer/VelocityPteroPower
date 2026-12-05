@@ -39,6 +39,19 @@ if bash "$checker" "$tmp/embedded.zip" > "$tmp/error.log" 2>&1; then
   echo "ERROR: embedded LimboAPI accepted" >&2
   exit 1
 fi
+# Reject missing or malformed provenance when a commit is explicitly requested.
+(cd "$tmp" && zip -q no-manifest.zip good-shaded.jar)
+if bash "$checker" "$tmp/no-manifest.zip" '0123456789abcdef' > "$tmp/error.log" 2>&1; then
+  echo "ERROR: missing commit manifest accepted" >&2
+  exit 1
+fi
+printf '%s\n' 'not-a-sha' > "$tmp/virtual-limbo-build.sha"
+(cd "$tmp" && zip -q malformed-manifest.zip good-shaded.jar virtual-limbo-build.sha)
+if bash "$checker" "$tmp/malformed-manifest.zip" '0123456789abcdef' > "$tmp/error.log" 2>&1; then
+  echo "ERROR: malformed commit manifest accepted" >&2
+  exit 1
+fi
+printf '%s\n' '0123456789abcdef0123456789abcdef01234567' > "$tmp/virtual-limbo-build.sha"
 # Reject corrupt ZIP archives before attempting extraction.
 printf 'not a zip archive' > "$tmp/corrupt.zip"
 if bash "$checker" "$tmp/corrupt.zip" > "$tmp/error.log" 2>&1; then
