@@ -35,7 +35,7 @@ if [[ -n "$expected" ]]; then
   [[ "$expected" =~ ^[0-9a-fA-F]{7,40}$ ]] || { echo "Invalid expected SHA" >&2; exit 2; }
   manifest="$tmp/virtual-limbo-build.sha"
   [[ -f "$manifest" ]] || { echo "Missing build commit manifest" >&2; exit 1; }
-  actual="$(tr -d '\\r\\n' < "$manifest")"
+  actual="$(tr -d '\r\n' < "$manifest")"
   [[ "$actual" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "Invalid build commit manifest" >&2; exit 1; }
   [[ "${actual,,}" == "${expected,,}" || "${actual,,}" == "${expected,,}"* ]] || {
     echo "Build commit mismatch: expected $expected, found $actual" >&2
