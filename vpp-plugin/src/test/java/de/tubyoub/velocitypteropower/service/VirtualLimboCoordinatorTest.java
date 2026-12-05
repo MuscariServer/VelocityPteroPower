@@ -165,6 +165,28 @@ class VirtualLimboCoordinatorTest {
         assertTrue(coordinator.find(id).isEmpty());
     }
 
+    @Test void synchronousEntryExceptionReleasesReservationAndAllowsRetry() {
+        var cause = new IllegalStateException("provider threw during entry");
+        @SuppressWarnings("unchecked")
+        Consumer<Throwable> failure = mock(Consumer.class);
+        doThrow(cause).doAnswer(invocation -> {
+            listener = invocation.getArgument(1);
+            return null;
+        }).when(gateway).enter(eq(player), any());
+
+        assertTrue(coordinator.enter(player, "sv02", failure));
+        verify(failure).accept(cause);
+        assertTrue(coordinator.find(id).isEmpty());
+        assertTrue(coordinator.find(player).isEmpty());
+
+        enter();
+        listener.onReady(handle);
+        assertTrue(coordinator.transfer(player, target));
+        verify(handle).transfer(target);
+        assertTrue(coordinator.confirm(coordinator.find(player).orElseThrow().ticket(), "sv02"));
+        assertTrue(coordinator.find(id).isEmpty());
+    }
+
     @Test void shutdownClosesReadySessionBeforeDisposalAndRejectsEntry() {
         enter();
         listener.onReady(handle);
