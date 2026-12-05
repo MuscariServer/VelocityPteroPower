@@ -72,6 +72,21 @@ if bash "$checker" "$tmp/traversal.zip" > "$tmp/error.log" 2>&1; then
   echo "ERROR: traversal entry accepted" >&2
   exit 1
 fi
+# Reject absolute-path and backslash ZIP entries before extraction.
+python3 - "$tmp/absolute.zip" "$tmp/backslash.zip" "$tmp/good-shaded.jar" <<'PY'
+import sys
+import zipfile
+for output, entry in ((sys.argv[1], "/tmp/escape.txt"), (sys.argv[2], r"folder\\escape.txt")):
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.write(sys.argv[3], arcname="good-shaded.jar")
+        archive.writestr(entry, "unsafe")
+PY
+for archive in absolute backslash; do
+  if bash "$checker" "$tmp/$archive.zip" > "$tmp/error.log" 2>&1; then
+    echo "ERROR: $archive path accepted" >&2
+    exit 1
+  fi
+done
 # Reject corrupt ZIP archives before attempting extraction.
 printf 'not a zip archive' > "$tmp/corrupt.zip"
 if bash "$checker" "$tmp/corrupt.zip" > "$tmp/error.log" 2>&1; then
