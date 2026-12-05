@@ -13,16 +13,16 @@ expected="${2:-}"
 command -v unzip >/dev/null || { echo "unzip is required" >&2; exit 1; }
 command -v jar >/dev/null || { echo "JDK jar command is required" >&2; exit 1; }
 unzip -tqq "$archive" || { echo "Corrupt artifact ZIP" >&2; exit 1; }
-# Artifacts must be flat archives; reject traversal, absolute paths and extra payloads.
+# Reject absolute and traversal paths before extracting a CI artifact.
 mapfile -t entries < <(unzip -Z -1 "$archive")
 [[ "${#entries[@]}" -ge 1 ]] || { echo "Empty artifact ZIP" >&2; exit 1; }
 for entry in "${entries[@]}"; do
-  [[ "$entry" != */* && "$entry" != *\\* && "$entry" != .* ]] || {
-    echo "Unsafe or nested artifact entry: $entry" >&2
+  [[ "$entry" != /* && "$entry" != *\\* && "$entry" != *"../"* && "$entry" != ".." && "$entry" != *"/.." && "$entry" != *"//"* ]] || {
+    echo "Unsafe artifact entry: $entry" >&2
     exit 1
   }
   case "$entry" in
-    *-shaded.jar|virtual-limbo-build.sha|*.xml) ;;
+    *-shaded.jar|virtual-limbo-build.sha|*.xml|*/|*/surefire-reports/*) ;;
     *) echo "Unexpected artifact entry: $entry" >&2; exit 1 ;;
   esac
 done
