@@ -93,7 +93,12 @@ public class PlayerConnectionHandler {
    * A dispatch claim must survive disconnect until its backend outcome is known.
    * Never remove an old session's claim merely because the UUID reconnects.
    */
-  private record CoordinatedDispatch(Player owner, String target, AdmissionGate.Dispatch claim) {}
+  private record CoordinatedDispatch(Player owner, String target, AdmissionGate.Dispatch claim,
+      java.util.concurrent.atomic.AtomicBoolean startedOrSettled) {
+    CoordinatedDispatch(Player owner, String target, AdmissionGate.Dispatch claim) {
+      this(owner, target, claim, new java.util.concurrent.atomic.AtomicBoolean());
+    }
+  }
 
   private final Map<UUID, CoordinatedDispatch> coordinatedDispatches = new ConcurrentHashMap<>();
 
@@ -103,6 +108,18 @@ public class PlayerConnectionHandler {
     }
     return coordinatedDispatches.putIfAbsent(player.getUniqueId(),
         new CoordinatedDispatch(player, target, claim)) == null;
+  }
+
+  /**
+   * Atomically mark the exact tracked attempt as started before initiating a
+   * backend connection. A failed mark must never initiate that connection.
+   */
+  private boolean markCoordinatedDispatchStarted(Player player, String target) {
+    if (player == null || target == null || !hasVirtualPostLoginAdmission(player)) return false;
+    CoordinatedDispatch tracked = coordinatedDispatches.get(player.getUniqueId());
+    return tracked != null && tracked.owner() == player
+        && tracked.target().equalsIgnoreCase(target)
+        && tracked.startedOrSettled().compareAndSet(false, true);
   }
 
   /**
@@ -139,6 +156,7 @@ public class PlayerConnectionHandler {
     CoordinatedDispatch tracked = coordinatedDispatches.get(id);
     if (tracked == null || tracked.owner() != player
         || !tracked.target().equalsIgnoreCase(target)) return false;
+    if (!tracked.startedOrSettled().compareAndSet(false, true)) return false;
     if (!coordinatedDispatches.remove(id, tracked)) return false;
     try {
       tracked.claim().finish().whenComplete((released, failure) -> {
