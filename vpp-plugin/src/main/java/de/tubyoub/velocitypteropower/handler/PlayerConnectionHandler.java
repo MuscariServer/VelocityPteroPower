@@ -1810,6 +1810,9 @@ public class PlayerConnectionHandler {
     pending.transferRequested = true;
     autoConnectTargets.put(player.getUniqueId(), serverName);
     player.createConnectionRequest(targetServer).connect().whenComplete((result, throwable) -> {
+      // Observe only: a callback is not proof that a coordinated admission can
+      // be released. In particular, retries and late post-connect are possible.
+      observeCoordinatedConnectionOutcome(player, serverName, result, throwable);
       if (!ownsPendingConnect(player, pending)) return;
       pending.transferRequested = false;
       autoConnectTargets.remove(player.getUniqueId(), serverName);
