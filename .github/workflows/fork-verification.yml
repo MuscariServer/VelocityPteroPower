@@ -146,11 +146,11 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/virtual-limbo-artifact-check
           cp vpp-plugin/target/*-shaded.jar /tmp/virtual-limbo-artifact-check/
-          printf '%s\\n' "${GITHUB_SHA}" > /tmp/virtual-limbo-artifact-check/virtual-limbo-build.sha
+          printf '%s\n' "${GITHUB_SHA}" > /tmp/virtual-limbo-artifact-check/virtual-limbo-build.sha
           (cd /tmp/virtual-limbo-artifact-check && zip -q /tmp/virtual-limbo-artifact.zip ./*-shaded.jar virtual-limbo-build.sha)
           bash e2e/scripts/verify-virtual-limbo-artifact.sh /tmp/virtual-limbo-artifact.zip "${GITHUB_SHA}"
       - name: Write virtual-limbo artifact provenance
-        run: printf '%s\\n' "${GITHUB_SHA}" > vpp-plugin/target/virtual-limbo-build.sha
+        run: printf '%s\n' "${GITHUB_SHA}" > vpp-plugin/target/virtual-limbo-build.sha
       - uses: actions/upload-artifact@v4
         with:
           name: vpp-virtual-limbo-build
