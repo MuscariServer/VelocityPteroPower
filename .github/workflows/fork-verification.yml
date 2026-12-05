@@ -139,6 +139,8 @@ jobs:
             echo 'LimboAPI must not be bundled'
             exit 1
           fi
+      - name: Regression-test virtual-limbo artifact guard
+        run: bash e2e/scripts/test-verify-virtual-limbo-artifact.sh
       - name: Verify downloadable virtual-limbo artifact layout
         run: |
           set -euo pipefail
