@@ -33,7 +33,15 @@ if grep -Eq '^net/elytrium/limboapi/' "$tmp/entries"; then
 fi
 if [[ -n "$expected" ]]; then
   [[ "$expected" =~ ^[0-9a-fA-F]{7,40}$ ]] || { echo "Invalid expected SHA" >&2; exit 2; }
-  echo "Expected workflow commit: $expected (verify against GitHub Actions run manually)"
+  manifest="$tmp/virtual-limbo-build.sha"
+  [[ -f "$manifest" ]] || { echo "Missing build commit manifest" >&2; exit 1; }
+  actual="$(tr -d '\\r\\n' < "$manifest")"
+  [[ "$actual" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "Invalid build commit manifest" >&2; exit 1; }
+  [[ "${actual,,}" == "${expected,,}" || "${actual,,}" == "${expected,,}"* ]] || {
+    echo "Build commit mismatch: expected $expected, found $actual" >&2
+    exit 1
+  }
+  echo "Artifact declares workflow commit: $actual (compare run URL on GitHub Actions)"
 fi
 echo "PASS: optional adapter present; no bundled LimboAPI classes"
 echo "JAR: $(basename "$plugin")"
