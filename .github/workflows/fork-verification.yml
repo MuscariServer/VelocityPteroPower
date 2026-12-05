@@ -159,3 +159,27 @@ jobs:
             vpp-plugin/target/*-shaded.jar
             **/target/surefire-reports/*.xml
           if-no-files-found: error
+
+  verify-published-virtual-limbo-artifact:
+    needs: virtual-limbo
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@v4
+        with:
+          name: vpp-virtual-limbo-build
+          path: /tmp/published-virtual-limbo
+      - name: Verify exact uploaded artifact contents
+        run: |
+          set -euo pipefail
+          test -f /tmp/published-virtual-limbo/virtual-limbo-build.sha
+          test "$(cat /tmp/published-virtual-limbo/virtual-limbo-build.sha)" = "$GITHUB_SHA"
+          mapfile -d '' jars < <(find /tmp/published-virtual-limbo -type f -name '*-shaded.jar' -print0)
+          test "${#jars[@]}" -eq 1
+          (cd /tmp/published-virtual-limbo && zip -q /tmp/published-virtual-limbo.zip "$(basename "${jars[0]}")" virtual-limbo-build.sha)
+          bash e2e/scripts/verify-virtual-limbo-artifact.sh /tmp/published-virtual-limbo.zip "$GITHUB_SHA"
