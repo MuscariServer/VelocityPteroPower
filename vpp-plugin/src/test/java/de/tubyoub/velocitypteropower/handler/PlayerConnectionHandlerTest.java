@@ -1003,4 +1003,76 @@ class PlayerConnectionHandlerTest {
         assertThat(settleFailed(target, player, "survival")).isTrue();
         verify(claim).finish();
     }
+
+    private boolean observeOutcome(PlayerConnectionHandler target,
+                                   com.velocitypowered.api.proxy.Player player,
+                                   String backend,
+                                   com.velocitypowered.api.proxy.ConnectionRequestBuilder.Result result,
+                                   Throwable failure) throws Exception {
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "observeCoordinatedConnectionOutcome",
+                com.velocitypowered.api.proxy.Player.class, String.class,
+                com.velocitypowered.api.proxy.ConnectionRequestBuilder.Result.class,
+                Throwable.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(target, player, backend, result, failure);
+    }
+
+    @Test
+    void exceptionCallbackKeepsStartedDispatchReserved() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
+        assertThat(observeOutcome(target, player, "survival", null,
+                new IllegalStateException("connection unknown"))).isTrue();
+        assertThat(settleUnstarted(target, player, "survival")).isFalse();
+        verifyNoInteractions(claim);
+    }
+
+    @Test
+    void nullCallbackKeepsStartedDispatchReserved() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
+        assertThat(observeOutcome(target, player, "survival", null, null)).isTrue();
+        verifyNoInteractions(claim);
+    }
+
+    @Test
+    void callbackFromReplacementSessionCannotTouchOriginalDispatch() throws Exception {
+        var target = coordinatedHandler();
+        UUID id = UUID.randomUUID();
+        var original = session(id);
+        var replacement = session(id);
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(original));
+        postLogin(target, original);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        assertThat(trackDispatch(target, original, "survival", claim)).isTrue();
+        assertThat(markStarted(target, original, "survival")).isTrue();
+        assertThat(observeOutcome(target, replacement, "survival", null, null)).isFalse();
+        assertThat(observeOutcome(target, original, "lobby", null, null)).isFalse();
+        verifyNoInteractions(claim);
+    }
+
+    @Test
+    void callbackCannotObserveUnstartedDispatch() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(observeOutcome(target, player, "survival", null, null)).isFalse();
+        assertThat(settleUnstarted(target, player, "survival")).isTrue();
+        verify(claim).finish();
+    }
 }
