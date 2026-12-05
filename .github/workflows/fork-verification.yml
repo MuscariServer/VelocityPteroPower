@@ -139,6 +139,13 @@ jobs:
             echo 'LimboAPI must not be bundled'
             exit 1
           fi
+      - name: Verify downloadable virtual-limbo artifact layout
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/virtual-limbo-artifact-check
+          cp vpp-plugin/target/*-shaded.jar /tmp/virtual-limbo-artifact-check/
+          (cd /tmp/virtual-limbo-artifact-check && zip -q /tmp/virtual-limbo-artifact.zip ./*-shaded.jar)
+          bash e2e/scripts/verify-virtual-limbo-artifact.sh /tmp/virtual-limbo-artifact.zip "${GITHUB_SHA}"
       - uses: actions/upload-artifact@v4
         with:
           name: vpp-virtual-limbo-build
