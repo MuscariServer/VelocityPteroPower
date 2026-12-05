@@ -16,6 +16,15 @@ unzip -tqq "$archive" || { echo "Corrupt artifact ZIP" >&2; exit 1; }
 # Reject absolute and traversal paths before extracting a CI artifact.
 mapfile -t entries < <(unzip -Z -1 "$archive")
 [[ "${#entries[@]}" -ge 1 ]] || { echo "Empty artifact ZIP" >&2; exit 1; }
+# ZIP permits duplicate names, which can hide replacement payloads during extraction.
+declare -A seen_entries=()
+for entry in "${entries[@]}"; do
+  if [[ -v 'seen_entries[$entry]' ]]; then
+    echo "Duplicate artifact entry: $entry" >&2
+    exit 1
+  fi
+  seen_entries["$entry"]=1
+done
 for entry in "${entries[@]}"; do
   [[ "$entry" != /* && "$entry" != *\\* && "$entry" != *"../"* && "$entry" != ".." && "$entry" != *"/.." && "$entry" != *"//"* ]] || {
     echo "Unsafe artifact entry: $entry" >&2
