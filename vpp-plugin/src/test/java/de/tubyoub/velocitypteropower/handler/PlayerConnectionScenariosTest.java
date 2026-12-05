@@ -746,6 +746,25 @@ class PlayerConnectionScenariosTest {
     }
 
     @Test
+    void concurrentInitialJoinsClaimOnlyOneColdStart() {
+        // Both players arrive without a previous backend while the target is offline.
+        // The second join must observe the existing start claim rather than
+        // sending another panel START signal.
+        Player alice = player("Alice");
+        Player bob = player("Bob");
+        ServerPreConnectEvent first = switchTo(alice, survival, null);
+        ServerPreConnectEvent second = switchTo(bob, survival, null);
+
+        PlayerConnectionHandler connectionHandler = handler();
+        connectionHandler.onServerPreConnect(first);
+        connectionHandler.onServerPreConnect(second);
+
+        assertThat(starting).contains("survival");
+        verify(api, atMostOnce()).powerServer("srv-survival", PowerSignal.START);
+        assertThat(plugin.getStartingServerGenerations()).containsKey("survival");
+    }
+
+    @Test
     void stalePlayerCannotDispatchQueuedTransfer() throws Exception {
         Player old = player("Alice");
         Player replacement = player("Alice");
