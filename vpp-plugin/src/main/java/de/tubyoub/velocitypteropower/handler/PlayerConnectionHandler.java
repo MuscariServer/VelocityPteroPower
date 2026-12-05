@@ -211,6 +211,28 @@ public class PlayerConnectionHandler {
   }
 
   /**
+   * Observe an asynchronous connect callback without treating it as proof of
+   * terminal failure. Exceptions, null results and non-success statuses can
+   * still be followed by retries or delayed post-connect events. Only the
+   * post-connect event or a separately proven terminal failure may release.
+   */
+  private boolean observeCoordinatedConnectionOutcome(Player player, String target,
+      ConnectionRequestBuilder.Result result, Throwable failure) {
+    if (player == null || target == null) return false;
+    CoordinatedDispatch tracked = coordinatedDispatches.get(player.getUniqueId());
+    if (tracked == null || tracked.owner() != player
+        || !tracked.target().equalsIgnoreCase(target)
+        || !tracked.startedOrSettled().get()) return false;
+    if (failure != null || result == null) {
+      logger.debug("Coordinated connection outcome remains uncertain for {}", player.getUniqueId());
+      return true;
+    }
+    logger.debug("Coordinated connection callback for {} -> {}: {}",
+        player.getUniqueId(), target, result.getStatus());
+    return true;
+  }
+
+  /**
    * Only a confirmed join of the exact player and backend can finish a claim.
    * A disconnect alone is not proof that a pending connection cannot arrive.
    */
