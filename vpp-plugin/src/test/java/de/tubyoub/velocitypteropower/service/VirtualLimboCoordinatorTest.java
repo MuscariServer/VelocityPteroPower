@@ -77,6 +77,53 @@ class VirtualLimboCoordinatorTest {
         assertFalse(coordinator.expireTransfer(ticket));
     }
 
+    @Test void independentPlayersKeepSeparateReservationsAndTransfers() {
+        Player second = mock(Player.class);
+        UUID secondId = UUID.randomUUID();
+        when(second.getUniqueId()).thenReturn(secondId);
+        var callbacks = new java.util.HashMap<UUID, VirtualLimboGateway.EntryListener>();
+        doAnswer(invocation -> {
+            Player joining = invocation.getArgument(0);
+            callbacks.put(joining.getUniqueId(), invocation.getArgument(1));
+            return null;
+        }).when(gateway).enter(any(Player.class), any());
+
+        enter();
+        assertTrue(coordinator.enter(second, "sv02", failure -> fail(failure)));
+        var firstTicket = coordinator.find(player).orElseThrow().ticket();
+        var secondTicket = coordinator.find(second).orElseThrow().ticket();
+        var firstHandle = mock(VirtualLimboGateway.Session.class);
+        var secondHandle = mock(VirtualLimboGateway.Session.class);
+        callbacks.get(id).onReady(firstHandle);
+        callbacks.get(secondId).onReady(secondHandle);
+
+        assertTrue(coordinator.transfer(player, target));
+        verify(firstHandle).transfer(target);
+        verify(secondHandle, never()).transfer(any());
+        assertTrue(coordinator.confirm(firstTicket, "sv02"));
+        assertTrue(coordinator.find(player).isEmpty());
+        assertEquals(secondTicket, coordinator.find(second).orElseThrow().ticket());
+        assertTrue(coordinator.transfer(second, target));
+        verify(secondHandle).transfer(target);
+        assertTrue(coordinator.confirm(secondTicket, "sv02"));
+        assertTrue(coordinator.find(second).isEmpty());
+    }
+
+    @Test void expiredEntryCannotCancelReplacementViaLateFailure() {
+        enter();
+        var staleListener = listener;
+        var expired = coordinator.find(player).orElseThrow().ticket();
+        assertTrue(coordinator.expireEntry(expired));
+        enter();
+        var replacement = coordinator.find(player).orElseThrow().ticket();
+
+        staleListener.onFailure(new IllegalStateException("late provider error"));
+        staleListener.onExit();
+        assertEquals(replacement, coordinator.find(player).orElseThrow().ticket());
+        assertFalse(coordinator.expireEntry(expired));
+        assertFalse(coordinator.cancel(expired));
+    }
+
     @Test void duplicateEntryRejected() {
         enter();
         assertFalse(coordinator.enter(player, "sv03", failure -> fail(failure)));
