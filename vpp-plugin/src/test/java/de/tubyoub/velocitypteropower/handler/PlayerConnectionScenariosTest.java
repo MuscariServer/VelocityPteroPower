@@ -801,6 +801,43 @@ class PlayerConnectionScenariosTest {
     }
 
     @Test
+    void virtualTransferTimeoutReleasesWaiterWithoutFalseSuccess() throws Exception {
+        Player alice = player("Alice");
+        var gateway = mock(de.tubyoub.velocitypteropower.service.VirtualLimboGateway.class);
+        var handle = mock(de.tubyoub.velocitypteropower.service.VirtualLimboGateway.Session.class);
+        doAnswer(inv -> {
+            de.tubyoub.velocitypteropower.service.VirtualLimboGateway.EntryListener listener = inv.getArgument(1);
+            listener.onReady(handle);
+            return null;
+        }).when(gateway).enter(eq(alice), any());
+        var coordinator = new de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator(gateway);
+        assertThat(coordinator.enter(alice, "survival", failure -> {
+            throw new AssertionError(failure);
+        })).isTrue();
+        var ticket = coordinator.find(alice).orElseThrow().ticket();
+        waiting.put("survival", ConcurrentHashMap.newKeySet());
+        waiting.get("survival").add(alice.getUniqueId());
+        var connectionHandler = handler();
+        connectionHandler.setVirtualLimboCoordinator(coordinator);
+        Method connect = PlayerConnectionHandler.class.getDeclaredMethod(
+                "connectPlayerToServer", Player.class, String.class, boolean.class);
+        connect.setAccessible(true);
+        connect.invoke(connectionHandler, alice, "survival", true);
+        verify(handle).transfer(survival);
+        assertThat(coordinator.find(alice)).isPresent();
+        verify(alice, never()).disconnect(any(Component.class));
+        Task timeout = tasks.stream().filter(t -> t.delaySeconds() == 60).findFirst().orElseThrow();
+        timeout.runnable().run();
+        assertThat(coordinator.find(alice)).isEmpty();
+        assertThat(waiting).doesNotContainKey("survival");
+        assertThat(coordinator.confirm(ticket, "survival")).isFalse();
+        verify(alice).disconnect(any(Component.class));
+        verify(alice, never()).createConnectionRequest(any(RegisteredServer.class));
+        timeout.runnable().run();
+        verify(alice, times(1)).disconnect(any(Component.class));
+    }
+
+    @Test
     void stalePlayerCannotDispatchQueuedTransfer() throws Exception {
         Player old = player("Alice");
         Player replacement = player("Alice");
