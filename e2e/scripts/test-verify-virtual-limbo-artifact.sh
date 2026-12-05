@@ -8,9 +8,15 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/classes/de/tubyoub/velocitypteropower/service" "$tmp/empty"
 printf 'adapter' > "$tmp/classes/de/tubyoub/velocitypteropower/service/LimboApiGateway.class"
 jar cf "$tmp/good-shaded.jar" -C "$tmp/classes" .
-(cd "$tmp" && zip -q good.zip good-shaded.jar)
+printf '%s\\n' '0123456789abcdef0123456789abcdef01234567' > "$tmp/virtual-limbo-build.sha"
+(cd "$tmp" && zip -q good.zip good-shaded.jar virtual-limbo-build.sha)
 bash "$checker" "$tmp/good.zip" > "$tmp/good.log"
 grep -q '^PASS:' "$tmp/good.log"
+bash "$checker" "$tmp/good.zip" '0123456789abcdef' > "$tmp/good.log"
+if bash "$checker" "$tmp/good.zip" 'ffffffffffffffffffffffffffffffffffffffff' > "$tmp/error.log" 2>&1; then
+  echo "ERROR: mismatched build commit accepted" >&2
+  exit 1
+fi
 # Reject a JAR that does not contain the optional adapter.
 jar cf "$tmp/bad-shaded.jar" -C "$tmp/empty" .
 (cd "$tmp" && zip -q missing-adapter.zip bad-shaded.jar)
