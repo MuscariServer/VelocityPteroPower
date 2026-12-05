@@ -777,4 +777,73 @@ class PlayerConnectionHandlerTest {
         assertThat(settleUnstarted(target, original, "survival")).isTrue();
         verify(claim).finish();
     }
+
+    private boolean markStarted(PlayerConnectionHandler target,
+                                com.velocitypowered.api.proxy.Player player,
+                                String backend) throws Exception {
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "markCoordinatedDispatchStarted",
+                com.velocitypowered.api.proxy.Player.class, String.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(target, player, backend);
+    }
+
+    @Test
+    void startedDispatchCannotBeSettledAsUnstarted() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
+        assertThat(markStarted(target, player, "survival")).isFalse();
+        assertThat(settleUnstarted(target, player, "survival")).isFalse();
+        verifyNoInteractions(claim);
+    }
+
+    @Test
+    void settledDispatchCannotBeStartedLater() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(settleUnstarted(target, player, "survival")).isTrue();
+        assertThat(markStarted(target, player, "survival")).isFalse();
+        verify(claim).finish();
+    }
+
+    @Test
+    void wrongBackendCannotMarkDispatchStarted() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "lobby")).isFalse();
+        assertThat(settleUnstarted(target, player, "survival")).isTrue();
+    }
+
+    @Test
+    void replacedSessionCannotStartOriginalDispatch() throws Exception {
+        var target = coordinatedHandler();
+        UUID id = UUID.randomUUID();
+        var original = session(id);
+        var replacement = session(id);
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(original));
+        postLogin(target, original);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, original, "survival", claim)).isTrue();
+        when(proxy.getPlayer(id)).thenReturn(Optional.of(replacement));
+        postLogin(target, replacement);
+        assertThat(markStarted(target, original, "survival")).isFalse();
+        assertThat(markStarted(target, replacement, "survival")).isFalse();
+        assertThat(settleUnstarted(target, original, "survival")).isTrue();
+        verify(claim).finish();
+    }
 }
