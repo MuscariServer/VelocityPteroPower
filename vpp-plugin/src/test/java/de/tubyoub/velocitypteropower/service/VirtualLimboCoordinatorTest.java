@@ -331,6 +331,31 @@ class VirtualLimboCoordinatorTest {
         verify(gateway, times(1)).dispose();
     }
 
+    @Test void staleTransferCallbacksCannotCancelReplacementAfterTimeout() {
+        enter();
+        var staleListener = listener;
+        staleListener.onReady(handle);
+        var expired = coordinator.find(player).orElseThrow().ticket();
+        assertTrue(coordinator.transfer(player, target));
+        assertTrue(coordinator.expireTransfer(expired));
+
+        enter();
+        var replacement = coordinator.find(player).orElseThrow().ticket();
+        var replacementHandle = mock(VirtualLimboGateway.Session.class);
+        listener.onReady(replacementHandle);
+
+        staleListener.onExit();
+        staleListener.onFailure(new IllegalStateException("late transfer failure"));
+        staleListener.onReady(handle);
+        assertFalse(coordinator.confirm(expired, "sv02"));
+        assertFalse(coordinator.cancel(expired));
+        assertEquals(replacement, coordinator.find(player).orElseThrow().ticket());
+        assertTrue(coordinator.transfer(player, target));
+        verify(replacementHandle).transfer(target);
+        verify(handle, times(1)).transfer(target);
+        verify(handle, never()).close();
+    }
+
     @Test void staleReadyCannotDisconnectReplacementOnSamePlayer() {
         enter();
         var old = listener;
