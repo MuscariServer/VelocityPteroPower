@@ -841,6 +841,54 @@ class PlayerConnectionScenariosTest {
     }
 
     @Test
+    void initialCapacityQueueUsesVirtualHoldingAndStartsOnlyWhenSlotFrees() {
+        capFull(2);
+        when(config.isQueueWhenMaxOnline()).thenReturn(true);
+        when(config.isVirtualLimboInitialLoginEnabled()).thenReturn(true);
+        when(config.isVirtualLimboEnabled()).thenReturn(true);
+        Player alice = player("Alice");
+        when(alice.getProtocolVersion()).thenReturn(
+                com.velocitypowered.api.network.ProtocolVersion.MINECRAFT_1_20_2);
+        when(alice.getProtocolState()).thenReturn(
+                com.velocitypowered.api.network.ProtocolState.CONFIGURATION);
+        var gateway = mock(de.tubyoub.velocitypteropower.service.VirtualLimboGateway.class);
+        var handle = mock(de.tubyoub.velocitypteropower.service.VirtualLimboGateway.Session.class);
+        doAnswer(inv -> {
+            de.tubyoub.velocitypteropower.service.VirtualLimboGateway.EntryListener listener = inv.getArgument(1);
+            listener.onReady(handle);
+            return null;
+        }).when(gateway).enter(eq(alice), any());
+        var coordinator = new de.tubyoub.velocitypteropower.service.VirtualLimboCoordinator(gateway);
+        var h = handler();
+        h.setVirtualLimboCoordinator(coordinator);
+        var login = mock(com.velocitypowered.api.event.connection.PostLoginEvent.class);
+        when(login.getPlayer()).thenReturn(alice);
+        h.onVirtualPostLogin(login);
+        var event = switchTo(alice, survival, null);
+        h.onServerPreConnect(event);
+
+        assertThat(event.getResult().isAllowed()).isFalse();
+        assertThat(coordinator.find(alice)).isPresent();
+        assertThat(waiting.get("survival")).contains(alice.getUniqueId());
+        assertThat(sentKeys).contains(MessageKey.CONNECT_CAPACITY_QUEUED);
+        verify(alice, never()).disconnect(any(Component.class));
+        verify(api, never()).powerServer(anyString(), any());
+
+        Task firstCheck = tasks.stream().filter(t -> t.delaySeconds() == 3).findFirst().orElseThrow();
+        firstCheck.runnable().run();
+        assertThat(waiting.get("survival")).contains(alice.getUniqueId());
+        verify(api, never()).powerServer(anyString(), any());
+
+        when(lifecycle.countOnlineServersExcluding(anySet())).thenReturn(1);
+        Task nextCheck = tasks.stream().filter(t -> t.delaySeconds() == 2).findFirst().orElseThrow();
+        nextCheck.runnable().run();
+        verify(api, times(1)).powerServer("srv-survival", PowerSignal.START);
+        assertThat(starting).contains("survival");
+        nextCheck.runnable().run();
+        verify(api, times(1)).powerServer("srv-survival", PowerSignal.START);
+    }
+
+    @Test
     void concurrentInitialJoinsClaimOnlyOneColdStart() {
         // Both players arrive without a previous backend while the target is offline.
         // The second join must observe the existing start claim rather than
