@@ -52,6 +52,26 @@ if bash "$checker" "$tmp/malformed-manifest.zip" '0123456789abcdef' > "$tmp/erro
   exit 1
 fi
 printf '%s\n' '0123456789abcdef0123456789abcdef01234567' > "$tmp/virtual-limbo-build.sha"
+# Reject nested unexpected payloads, even when the plugin JAR is valid.
+mkdir -p "$tmp/unexpected"
+printf 'payload' > "$tmp/unexpected/payload.txt"
+(cd "$tmp" && zip -q unexpected.zip good-shaded.jar unexpected/payload.txt)
+if bash "$checker" "$tmp/unexpected.zip" > "$tmp/error.log" 2>&1; then
+  echo "ERROR: unexpected payload accepted" >&2
+  exit 1
+fi
+# Reject ZIP traversal entries without writing outside the extraction directory.
+python3 - "$tmp/traversal.zip" "$tmp/good-shaded.jar" <<'PY'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.write(sys.argv[2], arcname="good-shaded.jar")
+    archive.writestr("../escape.txt", "should never be extracted")
+PY
+if bash "$checker" "$tmp/traversal.zip" > "$tmp/error.log" 2>&1; then
+  echo "ERROR: traversal entry accepted" >&2
+  exit 1
+fi
 # Reject corrupt ZIP archives before attempting extraction.
 printf 'not a zip archive' > "$tmp/corrupt.zip"
 if bash "$checker" "$tmp/corrupt.zip" > "$tmp/error.log" 2>&1; then
