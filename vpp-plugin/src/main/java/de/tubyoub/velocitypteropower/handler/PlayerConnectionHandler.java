@@ -599,8 +599,7 @@ public class PlayerConnectionHandler {
     // unreserved backend connections when coordination was requested.
     if (startupPowerSettings != null && startupPowerSettings.mode()
         != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
-      event.setResult(ServerPreConnectEvent.ServerResult.denied());
-      player.sendMessage(Component.text("Power coordination is not ready for connections."));
+      rejectConnection(event, player, Component.text("Power coordination is not ready for connections."));
       return;
     }
 
@@ -748,10 +747,8 @@ public class PlayerConnectionHandler {
         && passwordService.requiresPassword(serverName)
         && !passwordService.canBypass(player)
         && !passwordService.isAuthorized(player.getUniqueId(), serverName)) {
-      player.sendMessage(
-          messagesManager.prefixed(
-              MessageKey.CONNECT_PASSWORD_REQUIRED, "server", serverName));
-      event.setResult(ServerPreConnectEvent.ServerResult.denied());
+      rejectConnection(event, player, messagesManager.prefixed(
+          MessageKey.CONNECT_PASSWORD_REQUIRED, "server", serverName));
       return;
     }
 
@@ -937,8 +934,7 @@ public class PlayerConnectionHandler {
           serverName,
           serverId,
           player.getUsername());
-      player.sendMessage(messagesManager.prefixed(MessageKey.CONNECT_ERROR_RATE_LIMITED));
-      event.setResult(ServerPreConnectEvent.ServerResult.denied());
+      rejectConnection(event, player, messagesManager.prefixed(MessageKey.CONNECT_ERROR_RATE_LIMITED));
       return;
     }
 
@@ -975,11 +971,8 @@ public class PlayerConnectionHandler {
             scheduleDelayedConnect(player, serverName, serverInfo);
             return;
           }
-          player.sendMessage(
-              messagesManager.prefixed(
-                  MessageKey.CONNECT_MAX_ONLINE_REACHED,
-                  "max", String.valueOf(maxOnline)));
-          event.setResult(ServerPreConnectEvent.ServerResult.denied());
+          rejectConnection(event, player, messagesManager.prefixed(
+              MessageKey.CONNECT_MAX_ONLINE_REACHED, "max", String.valueOf(maxOnline)));
           return;
         }
       }
@@ -1126,15 +1119,23 @@ public class PlayerConnectionHandler {
     return Optional.empty();
   }
 
+  /** Deny a cold-start request without leaving an initial login waiting for a backend. */
+  private void rejectConnection(ServerPreConnectEvent event, Player player, Component reason) {
+    event.setResult(ServerPreConnectEvent.ServerResult.denied());
+    if (event.getPreviousServer() == null && player.getCurrentServer().isEmpty()) {
+      player.disconnect(reason);
+    } else {
+      player.sendMessage(reason);
+    }
+  }
+
   private void handleMaintenanceBlocked(
       ServerPreConnectEvent event, Player player, String serverName, String detail) {
     String detailText = detail == null ? "" : detail;
     Optional<RegisteredServer> limboOpt = findValidLimboServer();
     if (limboOpt.isEmpty()) {
-      player.sendMessage(
-          messagesManager.prefixed(
-              MessageKey.CONNECT_MAINTENANCE_BLOCKED, "detail", detailText));
-      event.setResult(ServerPreConnectEvent.ServerResult.denied());
+      rejectConnection(event, player, messagesManager.prefixed(
+          MessageKey.CONNECT_MAINTENANCE_BLOCKED, "detail", detailText));
       return;
     }
     RegisteredServer limbo = limboOpt.get();
