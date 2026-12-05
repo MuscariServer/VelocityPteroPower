@@ -8,7 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/classes/de/tubyoub/velocitypteropower/service" "$tmp/empty"
 printf 'adapter' > "$tmp/classes/de/tubyoub/velocitypteropower/service/LimboApiGateway.class"
 jar cf "$tmp/good-shaded.jar" -C "$tmp/classes" .
-printf '%s\\n' '0123456789abcdef0123456789abcdef01234567' > "$tmp/virtual-limbo-build.sha"
+printf '%s\n' '0123456789abcdef0123456789abcdef01234567' > "$tmp/virtual-limbo-build.sha"
 (cd "$tmp" && zip -q good.zip good-shaded.jar virtual-limbo-build.sha)
 bash "$checker" "$tmp/good.zip" > "$tmp/good.log"
 grep -q '^PASS:' "$tmp/good.log"
