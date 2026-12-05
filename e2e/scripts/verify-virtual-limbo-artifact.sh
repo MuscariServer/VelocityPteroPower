@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Validate the exact optional-adapter build before installing it on a test proxy.
+set -euo pipefail
+
+usage() {
+  echo "Usage: $0 <vpp-virtual-limbo-build.zip> [expected-commit-sha]" >&2
+  exit 2
+}
+[[ $# -ge 1 && $# -le 2 ]] || usage
+archive="$1"
+expected="${2:-}"
+[[ -f "$archive" ]] || { echo "Missing artifact ZIP: $archive" >&2; exit 1; }
+command -v unzip >/dev/null || { echo "unzip is required" >&2; exit 1; }
+command -v jar >/dev/null || { echo "JDK jar command is required" >&2; exit 1; }
+unzip -tqq "$archive" || { echo "Corrupt artifact ZIP" >&2; exit 1; }
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+unzip -q "$archive" -d "$tmp"
+mapfile -d '' jars < <(find "$tmp" -type f -name '*-shaded.jar' -print0)
+[[ "${#jars[@]}" -eq 1 ]] || {
+  echo "Expected exactly one shaded VPP JAR, found ${#jars[@]}" >&2
+  exit 1
+}
+plugin="${jars[0]}"
+jar tf "$plugin" > "$tmp/entries"
+grep -Fxq 'de/tubyoub/velocitypteropower/service/LimboApiGateway.class' "$tmp/entries" || {
+  echo "Optional LimboAPI adapter is missing" >&2
+  exit 1
+}
+if grep -Eq '^net/elytrium/limboapi/' "$tmp/entries"; then
+  echo "LimboAPI classes must be provided separately, not shaded into VPP" >&2
+  exit 1
+fi
+if [[ -n "$expected" ]]; then
+  [[ "$expected" =~ ^[0-9a-fA-F]{7,40}$ ]] || { echo "Invalid expected SHA" >&2; exit 2; }
+  echo "Expected workflow commit: $expected (verify against GitHub Actions run manually)"
+fi
+echo "PASS: optional adapter present; no bundled LimboAPI classes"
+echo "JAR: $(basename "$plugin")"
+sha256sum "$plugin"
+echo "Install only on an isolated test Velocity proxy together with the matching LimboAPI."
