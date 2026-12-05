@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Regression tests for the artifact preflight guard. No Minecraft server required.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+checker="$root/e2e/scripts/verify-virtual-limbo-artifact.sh"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/classes/de/tubyoub/velocitypteropower/service" "$tmp/empty"
+printf 'adapter' > "$tmp/classes/de/tubyoub/velocitypteropower/service/LimboApiGateway.class"
+jar cf "$tmp/good-shaded.jar" -C "$tmp/classes" .
+(cd "$tmp" && zip -q good.zip good-shaded.jar)
+bash "$checker" "$tmp/good.zip" > "$tmp/good.log"
+grep -q '^PASS:' "$tmp/good.log"
+# Reject a JAR that does not contain the optional adapter.
+jar cf "$tmp/bad-shaded.jar" -C "$tmp/empty" .
+(cd "$tmp" && zip -q missing-adapter.zip bad-shaded.jar)
+if bash "$checker" "$tmp/missing-adapter.zip" > "$tmp/error.log" 2>&1; then
+  echo "ERROR: missing adapter accepted" >&2
+  exit 1
+fi
+# Reject an archive containing multiple candidate plugins.
+(cd "$tmp" && zip -q multiple.zip good-shaded.jar bad-shaded.jar)
+if bash "$checker" "$tmp/multiple.zip" > "$tmp/error.log" 2>&1; then
+  echo "ERROR: ambiguous plugin archive accepted" >&2
+  exit 1
+fi
+# Reject an archive with the dependency shaded into VPP.
+mkdir -p "$tmp/classes/net/elytrium/limboapi"
+printf 'dependency' > "$tmp/classes/net/elytrium/limboapi/Embedded.class"
+jar cf "$tmp/embedded-shaded.jar" -C "$tmp/classes" .
+(cd "$tmp" && zip -q embedded.zip embedded-shaded.jar)
+if bash "$checker" "$tmp/embedded.zip" > "$tmp/error.log" 2>&1; then
+  echo "ERROR: embedded LimboAPI accepted" >&2
+  exit 1
+fi
+echo "PASS: valid artifact accepted; missing adapter, multiple JARs and embedded dependency rejected"
