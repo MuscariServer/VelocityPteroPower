@@ -15,7 +15,7 @@ From the repository root:
 
 ```bash
 bash e2e/scripts/verify-virtual-limbo-artifact.sh \
-  /path/to/vpp-virtual-limbo-build.zip \\
+  /path/to/vpp-virtual-limbo-build.zip \
   <workflow-commit-sha>
 ```
 
