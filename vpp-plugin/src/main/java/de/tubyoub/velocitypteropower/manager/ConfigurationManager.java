@@ -124,6 +124,54 @@ public class ConfigurationManager {
         return powerCoordinatorSettings;
     }
 
+    public enum InitialHoldingMode { INHERIT, LEGACY, VIRTUAL_LIMBO, CONFIGURATION }
+
+    private record InitialHoldingSettings(InitialHoldingMode defaultMode,
+                                          Map<String, InitialHoldingMode> overrides) {}
+    private volatile InitialHoldingSettings initialHoldingSettings =
+            new InitialHoldingSettings(InitialHoldingMode.INHERIT, Map.of());
+
+    public InitialHoldingMode getInitialHoldingMode(String serverName) {
+        var settings = initialHoldingSettings;
+        return settings.overrides().getOrDefault(serverName.toLowerCase(Locale.ROOT), settings.defaultMode());
+    }
+
+    public boolean hasExplicitInitialHolding() {
+        var settings = initialHoldingSettings;
+        return settings.defaultMode() == InitialHoldingMode.CONFIGURATION
+                || settings.defaultMode() == InitialHoldingMode.VIRTUAL_LIMBO
+                || settings.overrides().containsValue(InitialHoldingMode.CONFIGURATION)
+                || settings.overrides().containsValue(InitialHoldingMode.VIRTUAL_LIMBO);
+    }
+
+    private InitialHoldingMode parseInitialHoldingMode(String value) {
+        try {
+            return InitialHoldingMode.valueOf(value.trim().toUpperCase(Locale.ROOT));
+        } catch (RuntimeException invalid) {
+            logger.warn("Invalid initial holding mode '{}'; using LEGACY.", value);
+            return InitialHoldingMode.LEGACY;
+        }
+    }
+
+    private void loadInitialHoldingSettings() {
+        Section section = config.getSection("initialHolding");
+        if (section == null) {
+            initialHoldingSettings = new InitialHoldingSettings(InitialHoldingMode.INHERIT, Map.of());
+            return;
+        }
+        Map<String, InitialHoldingMode> modes = new HashMap<>();
+        Section overrides = section.getSection("serverOverrides");
+        if (overrides != null) {
+            for (Object key : overrides.getKeys()) {
+                String name = String.valueOf(key);
+                Object value = overrides.get(Route.fromString(name));
+                modes.put(name.toLowerCase(Locale.ROOT), parseInitialHoldingMode(String.valueOf(value)));
+            }
+        }
+        initialHoldingSettings = new InitialHoldingSettings(
+                parseInitialHoldingMode(section.getString("defaultMode", "INHERIT")), Map.copyOf(modes));
+    }
+
     private boolean virtualLimboEnabled;
     private boolean virtualLimboInitialLoginEnabled;
 
@@ -307,6 +355,7 @@ public class ConfigurationManager {
             Section virtualLimbo = config.getSection("virtualLimbo");
             virtualLimboEnabled = virtualLimbo != null && virtualLimbo.getBoolean("enabled", false);
             virtualLimboInitialLoginEnabled = virtualLimbo != null && virtualLimbo.getBoolean("initialLoginEnabled", false);
+            loadInitialHoldingSettings();
             Section lb = config.getSection("lobbyBalancer");
             if (lb != null) {
                 balancerLobbies = lb.getStringList("lobbies");
