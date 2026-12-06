@@ -1,0 +1,105 @@
+# MCAM Admission Coordination — Isolated Runtime Checklist
+
+**Status:** implementation in progress; do not enable in production.
+
+This test validates the low-power path: VPP accepts a player request, obtains a short-lived admission reservation from MCAM, starts only the requested backend, keeps the player in Configuration Holding, and releases the reservation only after the player reaches the backend or a terminal outcome is confirmed.
+
+There is no physical lobby in this design. Virtual Limbo must remain disabled for the tested NeoForge 1.21.1 client path; C05-8C with LimboAPI 1.2.0 failed.
+
+## 1. Isolation and safety
+
+- Use a dedicated test Velocity proxy and a dedicated Pterodactyl test backend.
+- Use the MCAM feature branch / Draft PR #3, not the production installation.
+- Keep MCAM's real shutdown implementation in DRY RUN. Do not send Pterodactyl `stop` signals during this test.
+- Do not use production server UUIDs, panel credentials, or production player data.
+- Ensure the test backend is not also used by another proxy or monitor.
+- Record the original MCAM and VPP configuration and take backups before changing them.
+
+## 2. Private coordinator transport
+
+MCAM binds only to loopback or a private IPv4 address. If VPP runs inside a Pterodactyl container, `127.0.0.1` refers to the container itself. Select the host-side private address reachable from the actual Velocity container network; do not guess the Docker gateway.
+
+Create a fresh shared secret on the MCAM host and keep it out of shell history and logs:
+
+```bash
+sudo install -d -o root -g root -m 700 /etc/minecraft-auto-manager
+sudo sh -c 'umask 077; openssl rand -hex 32 > /etc/minecraft-auto-manager/coordinator_secret'
+sudo chown root:root /etc/minecraft-auto-manager/coordinator_secret
+sudo chmod 600 /etc/minecraft-auto-manager/coordinator_secret
+```
+
+Set the MCAM config (replace the bind address with the verified private host address):
+
+```json
+{
+  "power_coordinator": {
+    "enabled": true,
+    "host": "PRIVATE_HOST_IPV4",
+    "port": 8766,
+    "secret_file": "/etc/minecraft-auto-manager/coordinator_secret",
+    "reservation_ttl": 900,
+    "max_reservations_per_server": 64
+  }
+}
+```
+
+Set VPP's `VPP_COORDINATOR_SECRET` environment variable to the same secret, without printing it. Configure VPP:
+
+```yaml
+powerCoordinator:
+  enabled: true
+  url: "http://PRIVATE_HOST_IPV4:8766"
+  serverUuids:
+    testbackend: "FULL-PTERODACTYL-SERVER-UUID"
+```
+
+Allow TCP/8766 only from the trusted Velocity container network. Do not bind to `0.0.0.0` or a public address. Restart MCAM and the isolated proxy after changing the settings.
+
+The MCAM lease defaults to 900 seconds. Keep it longer than the maximum `startupTimeoutSeconds` configured in VPP; increase the MCAM TTL if the VPP timeout is raised above 600 seconds.
+
+## 3. Configuration
+
+- Set `virtualLimbo.enabled: false` and `virtualLimbo.initialLoginEnabled: false` for this NeoForge client path.
+- Set `initialHolding.defaultMode: INHERIT` and the target backend's `initialHolding.serverOverrides.<backend>: CONFIGURATION`.
+- Keep `lobbyBalancer.enableBuiltin: false` unless another independent use requires it.
+- Do not configure a physical holding lobby or limbo server for this test.
+- Ensure the target alias maps to the exact full Pterodactyl UUID in `powerCoordinator.serverUuids`.
+- Ensure the NeoForge backend remains stopped before the first connection attempt.
+
+## 4. Runtime test cases
+
+| ID | Action | Expected result |
+|---|---|---|
+| A01 | Connect while target backend is stopped | VPP obtains one admission reservation before issuing START |
+| A02 | Observe the player during startup | Player remains in Configuration Holding; no physical lobby is started |
+| A03 | Observe MCAM while reservation is active | Idle-stop candidate is blocked with `ADMISSION_BLOCKED` |
+| A04 | Let backend become READY | Original client connection resumes directly to the requested backend |
+| A05 | Confirm backend join | VPP releases the exact reservation; MCAM can later consider the server idle |
+| A06 | Deny admission (wrong UUID / unknown server) | VPP denies the connection and sends no START request |
+| A07 | Stop the MCAM coordinator API | VPP fails closed and sends no START request |
+| A08 | Disconnect while Configuration Holding | Reservation is released only after cancellation is confirmed |
+| A09 | Restart MCAM during an active reservation | Persisted reservation remains active after MCAM restarts |
+| A10 | Let startup timeout elapse | VPP cancels the player wait; no stale dispatch is treated as successful |
+
+For A03, use a temporary low idle threshold only in the isolated environment. Restore the original value afterward. The test must observe a blocked shutdown decision, never a real stop signal.
+
+## 5. Evidence to collect
+
+- MCAM monitor log showing coordinator availability and `ADMISSION_BLOCKED` while the reservation is active.
+- MCAM reservation state file metadata (do not print reservation tokens).
+- VPP logs showing admission acquired, Configuration Holding started/READY, backend transfer, and reservation release confirmation.
+- Mock panel logs proving exactly one START request and zero STOP requests.
+- NeoForge logs proving the player joined the intended backend.
+- Before/after server state and process/port evidence.
+- CI run URLs and commit SHAs for both Draft PRs.
+
+## 6. Pass criteria
+
+- No backend START is sent before admission succeeds.
+- No MCAM idle-stop candidate proceeds while a reservation exists or the coordinator is unavailable.
+- The player waits in Configuration Holding without an always-on lobby.
+- The player reaches only the requested backend.
+- The reservation is released on confirmed join or confirmed cancellation; uncertain outcomes remain fail-closed until lease expiry.
+- No real STOP request is issued in this phase.
+
+**Release gate:** this checklist must pass in isolation before `powerCoordinator.enabled` is considered for production. Production deployment, PR merge, and real shutdown activation are out of scope.
