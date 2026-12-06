@@ -119,6 +119,9 @@ public class PlayerConnectionHandler {
 
   private final Map<UUID, CoordinatedDispatch> coordinatedDispatches = new ConcurrentHashMap<>();
 
+  private record PendingAdmission(Player owner, String target, AdmissionGate.Result result) {}
+  private final Map<UUID, PendingAdmission> pendingAdmissions = new ConcurrentHashMap<>();
+
   private boolean trackCoordinatedDispatch(Player player, String target, AdmissionGate.Dispatch claim) {
     if (player == null || target == null || claim == null || !hasVirtualPostLoginAdmission(player)) {
       return false;
@@ -536,37 +539,101 @@ public class PlayerConnectionHandler {
 
   @Subscribe(priority = 10)
   public EventTask onServerPreConnectEvent(ServerPreConnectEvent event) {
-    // The synchronous admission path retains the power-coordination activation guard.
-    return onServerPreConnect(event);
+    if (startupPowerSettings == null
+        || startupPowerSettings.mode()
+            == de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
+      return onServerPreConnect(event);
+    }
+    if (startupPowerSettings.mode()
+            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
+        || admissionGate == null) {
+      rejectConnection(event, event.getPlayer(),
+          Component.text("Power coordination is unavailable. Please reconnect."));
+      return null;
+    }
+
+    Player player = event.getPlayer();
+    String target = event.getOriginalServer().getServerInfo().getName();
+    PendingAdmission existing = pendingAdmissions.get(player.getUniqueId());
+    if (existing != null) {
+      if (existing.owner() == player && existing.target().equalsIgnoreCase(target)
+          && admissionGate.isCurrentReservation(player.getUniqueId(), player, existing.result())) {
+        CoordinatedDispatch dispatch = coordinatedDispatches.get(player.getUniqueId());
+        if (dispatch != null) {
+          PendingConnect active = pendingConnects.get(player.getUniqueId());
+          boolean retry = dispatch.owner() == player
+              && dispatch.target().equalsIgnoreCase(target)
+              && dispatch.startedOrSettled().get()
+              && active != null && active.owner == player && !active.cancelled
+              && active.transferRequested && active.serverName.equalsIgnoreCase(target);
+          if (!retry) {
+            event.setResult(ServerPreConnectEvent.ServerResult.denied());
+            return null;
+          }
+        }
+        return onServerPreConnect(event, existing.result());
+      }
+      event.setResult(ServerPreConnectEvent.ServerResult.denied());
+      if (existing.owner() == player) {
+        cancelPendingAdmission(player, existing.target(), "new target or stale reservation");
+      }
+      return null;
+    }
+    return prepareAdmissionEvent(event);
   }
 
   /**
-   * Prepare a fail-closed asynchronous admission event for the original route.
-   * The caller must own the full reservation lifecycle before using this task.
-   * Until then the subscribed event retains its activation guard.
+   * Acquire before VPP can send a Pterodactyl START request. The original event
+   * remains paused while the normal VPP startup/holding logic runs.
    */
-  private EventTask prepareAdmissionEvent(ServerPreConnectEvent event,
-      java.util.function.Consumer<AdmissionGate.Result> completion) {
+  private EventTask prepareAdmissionEvent(ServerPreConnectEvent event) {
     Player player = event.getPlayer();
     RegisteredServer target = event.getOriginalServer();
+    String targetName = target.getServerInfo().getName();
     boolean originalRouteAllowed = event.getResult().isAllowed()
         && event.getResult().getServer().filter(target::equals).isPresent();
     event.setResult(ServerPreConnectEvent.ServerResult.denied());
-    if (!originalRouteAllowed || admissionGate == null || startupPowerSettings == null
-        || startupPowerSettings.mode()
-            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
-        || !hasVirtualPostLoginAdmission(player)) {
+    if (!originalRouteAllowed) {
       return null;
     }
-    return AdmissionEventTask.acquire(admissionGate, startupPowerSettings,
-        player.getUniqueId(), player, target.getServerInfo().getName(), result -> {
-          // Disconnect may have cancelled before the registry entry existed.
-          // Recheck after acquisition and let the event bridge cancel this exact
-          // attempt before resuming the denied event.
-          if (!hasVirtualPostLoginAdmission(player)) {
+    if (startupPowerSettings == null
+        || startupPowerSettings.mode()
+            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
+        || admissionGate == null || !hasVirtualPostLoginAdmission(player)) {
+      rejectConnection(event, player,
+          Component.text("Power coordination requires an authenticated proxy session."));
+      return null;
+    }
+
+    return AdmissionEventTask.acquireAndContinue(
+        admissionGate, startupPowerSettings, player.getUniqueId(), player, targetName,
+        (result, continuation) -> {
+          if (result == null || result.decision() != AdmissionGate.Decision.RESERVED) {
+            logger.warn("Admission denied for {} -> {}: {}",
+                player.getUsername(), targetName,
+                result == null ? "missing result" : result.decision());
+            rejectConnection(event, player,
+                Component.text("The server is temporarily unavailable. Please reconnect."));
+            continuation.resume();
+            return;
+          }
+          if (!hasVirtualPostLoginAdmission(player)
+              || !admissionGate.isCurrentReservation(player.getUniqueId(), player, result)) {
             throw new IllegalStateException("Player session ended during admission");
           }
-          completion.accept(result);
+          PendingAdmission pending = new PendingAdmission(player, targetName, result);
+          if (pendingAdmissions.putIfAbsent(player.getUniqueId(), pending) != null) {
+            throw new IllegalStateException("A different admission already owns this player");
+          }
+
+          // Restore the exact original target only after reservation succeeds.
+          event.setResult(ServerPreConnectEvent.ServerResult.allowed(target));
+          EventTask downstream = onServerPreConnect(event, result);
+          if (downstream == null) {
+            continuation.resume();
+          } else {
+            downstream.execute(continuation);
+          }
         });
   }
 
@@ -580,7 +647,8 @@ public class PlayerConnectionHandler {
     return admissionGate != null
         && result != null
         && result.decision() == AdmissionGate.Decision.RESERVED
-        && !event.getResult().isAllowed()
+        && event.getResult().isAllowed()
+        && event.getResult().getServer().filter(event.getOriginalServer()::equals).isPresent()
         && hasVirtualPostLoginAdmission(player)
         && admissionGate.isCurrentReservation(player.getUniqueId(), player, result);
   }
@@ -632,15 +700,21 @@ public class PlayerConnectionHandler {
 
   // Retain the synchronous entry point for legacy callers and existing tests.
   public EventTask onServerPreConnect(ServerPreConnectEvent event) {
+    return onServerPreConnect(event, null);
+  }
+
+  private EventTask onServerPreConnect(ServerPreConnectEvent event,
+      AdmissionGate.Result admissionResult) {
     Player player = event.getPlayer();
     RegisteredServer targetServer = event.getOriginalServer();
     String serverName = targetServer.getServerInfo().getName();
 
-    // Until every connection path is coordinated, never silently fall back to
-    // unreserved backend connections when coordination was requested.
-    if (startupPowerSettings != null && startupPowerSettings.mode()
-        != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
-      rejectConnection(event, player, Component.text("Power coordination is not ready for connections."));
+    if (startupPowerSettings != null
+        && startupPowerSettings.mode()
+            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED
+        && !isAdmissionResultEligible(event, admissionResult)) {
+      rejectConnection(event, player,
+          Component.text("Power coordination is not ready for this connection."));
       return null;
     }
 
