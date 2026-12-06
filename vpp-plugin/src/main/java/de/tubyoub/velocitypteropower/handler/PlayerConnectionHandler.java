@@ -2044,6 +2044,7 @@ public class PlayerConnectionHandler {
               MessageKey.CONNECT_TARGET_SERVER_NOT_FOUND, "server", serverName));
       pendingConnects.remove(player.getUniqueId());
       removeWaitingPlayer(player.getUniqueId(), serverName);
+      cancelPendingAdmission(player, serverName, "target server missing");
       return;
     }
 
@@ -2065,6 +2066,7 @@ public class PlayerConnectionHandler {
             ? messagesManager.prefixed(MessageKey.CONNECT_MAINTENANCE_BLOCKED, "detail", "")
             : messagesManager.prefixed(MessageKey.CONNECT_NOT_WHITELISTED));
       }
+      cancelPendingAdmission(player, serverName, "access changed while waiting");
       var holding = virtualLimbo;
       if (holding != null) {
         var session = holding.find(player).orElse(null);
@@ -2155,6 +2157,11 @@ public class PlayerConnectionHandler {
         .map(cs -> cs.getServer().equals(targetServer))
         .orElse(false)) {
       logger.debug("Player {} is already connected to {}. No action needed.", player.getUsername(), serverName);
+      if (coordinatedDispatches.containsKey(player.getUniqueId())) {
+        confirmCoordinatedDispatch(player, serverName);
+      } else {
+        cancelPendingAdmission(player, serverName, "already connected to target");
+      }
       pendingConnects.remove(player.getUniqueId());
       removeWaitingPlayer(player.getUniqueId(), serverName);
       return;
