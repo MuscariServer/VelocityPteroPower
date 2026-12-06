@@ -1525,8 +1525,11 @@ public class PlayerConnectionHandler {
       // Acquire the startup monitor before the queue-map computation.
       // Never acquire the startup monitor from inside a queue-map callback.
       synchronized (startingServers) {
-        waitingPlayers.computeIfPresent(targetServerName, (name, current) -> {
-          if (current != waiting || !current.isEmpty()) return current;
+        waitingPlayers.compute(targetServerName, (name, current) -> {
+          // The last Configuration Holding completion may already have removed
+          // this empty queue. Do not leave a CANCEL start claim behind in that case.
+          // A replacement nonempty queue or a new generation is still protected.
+          if (current != null && (current != waiting || !current.isEmpty())) return current;
           releaseObservedStartingState(name, observedGeneration);
           return null;
         });

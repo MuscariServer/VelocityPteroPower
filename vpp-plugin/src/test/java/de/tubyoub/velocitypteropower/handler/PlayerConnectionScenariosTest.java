@@ -1047,6 +1047,7 @@ class PlayerConnectionScenariosTest {
     }
 
     @Test void configurationSharedTimeoutDeniesOriginalEvent() throws Exception {
+        when(config.getStartupTimeoutPolicy()).thenReturn(ConfigurationManager.StartupTimeoutPolicy.CANCEL);
         var h = configurationHandler();
         var p = configurationPlayer(h, "Alice");
         var event = switchTo(p, survival, null);
@@ -1059,6 +1060,26 @@ class PlayerConnectionScenariosTest {
         verify(p).disconnect(any(Component.class));
         assertThat(event.getResult().isAllowed()).isFalse();
         assertThat(waiting).doesNotContainKey("survival");
+        assertThat(starting).doesNotContain("survival");
+        assertThat(plugin.getStartingServerGenerations()).doesNotContainKey("survival");
+    }
+
+    @Test void configurationKeepStartingTimeoutRetainsStartClaim() throws Exception {
+        when(config.getStartupTimeoutPolicy()).thenReturn(ConfigurationManager.StartupTimeoutPolicy.KEEP_STARTING);
+        var h = configurationHandler();
+        var p = configurationPlayer(h, "Alice");
+        var event = switchTo(p, survival, null);
+        var continuation = mock(com.velocitypowered.api.event.Continuation.class);
+        h.onServerPreConnectEvent(event).execute(continuation);
+        var timeout = PlayerConnectionHandler.class.getDeclaredMethod("handleStartupTimeout", String.class, Set.class);
+        timeout.setAccessible(true);
+        timeout.invoke(h, "survival", waiting.get("survival"));
+        verify(continuation).resume();
+        verify(p).disconnect(any(Component.class));
+        assertThat(event.getResult().isAllowed()).isFalse();
+        assertThat(waiting).doesNotContainKey("survival");
+        assertThat(starting).contains("survival");
+        assertThat(plugin.getStartingServerGenerations()).containsKey("survival");
     }
 
     @Test void configurationDisconnectThenReconnectKeepsSingleColdStart() {
