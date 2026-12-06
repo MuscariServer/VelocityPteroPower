@@ -233,6 +233,7 @@ public class LobbyBalancerManager {
     }
 
     private void scaleDownIfNeeded() {
+        if (plugin.isAutomaticShutdownDelegated()) return;
         List<String> lobbies = getConfiguredLobbiesToUse();
         if (lobbies.isEmpty()) return;
         int minOnline = Math.max(0, config.getBalancerMinOnline());

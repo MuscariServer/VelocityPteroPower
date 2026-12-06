@@ -394,7 +394,7 @@ public class VelocityPteroPower {
 
     @Subscribe
     public void onProxyShutdown(ProxyShutdownEvent event) {
-        // No live admission events are wired yet. Stop accepting transport work.
+        // Stop accepting new admission transport work; unresolved leases expire on MCAM.
         coordinatorWorker.close();
         try {
             if (playerConnectionHandler != null) playerConnectionHandler.shutdownConfigurationHolding();
@@ -407,6 +407,10 @@ public class VelocityPteroPower {
             filteredLogger.warn("Virtual holding shutdown failed: {}", failure.toString());
         }
         try {
+            if (isAutomaticShutdownDelegated()) {
+                filteredLogger.info("Automatic proxy-exit stops disabled; MCAM owns shutdown.");
+                return;
+            }
             var rawList = configurationManager.getShutdownOnProxyExitList();
             if (serverInfoMap == null || rawList == null) return;
 
@@ -638,7 +642,15 @@ public class VelocityPteroPower {
         filteredLogger.error("=================================================");
     }
 
-    // Package-private until the experimental admission lifecycle is fully integrated.
+    /**
+     * MCAM is the sole automatic shutdown owner when coordination is requested.
+     * Invalid startup configuration must also fail closed. Explicit admin power
+     * commands are outside this automatic policy.
+     */
+    public boolean isAutomaticShutdownDelegated() {
+        return startupCoordinatorSettings.mode() != PowerCoordinatorSettings.Mode.DISABLED;
+    }
+
     PowerCoordinatorSettings getStartupCoordinatorSettings() {
         return startupCoordinatorSettings;
     }

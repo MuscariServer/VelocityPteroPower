@@ -2415,6 +2415,7 @@ public class PlayerConnectionHandler {
   }
 
   private void scheduleInitialIdleCheck(String serverName, String serverId) {
+    if (plugin.isAutomaticShutdownDelegated()) return;
     long idleCheckDelay = configurationManager.getIdleStartShutdownTime();
     if (idleCheckDelay < 0) return;
     PteroServerInfo idleInfo = serverInfoMap.get(serverName);
@@ -2443,7 +2444,8 @@ public class PlayerConnectionHandler {
             new Runnable() {
               @Override
               public void run() {
-                if (!isCurrentStartupGeneration(serverName, observedGeneration)
+                if (plugin.isAutomaticShutdownDelegated()
+                    || !isCurrentStartupGeneration(serverName, observedGeneration)
                     || configurationManager.getIdleStartShutdownTime() < 0) return;
                 if (configurationManager.getAlwaysOnlineList() != null
                     && configurationManager.getAlwaysOnlineList().contains(serverName)) {
