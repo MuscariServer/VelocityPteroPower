@@ -103,6 +103,13 @@ class AdmissionGateTest {
         verifyNoInteractions(client);
     }
 
+    private void pinHeld(AdmissionGate.Result result) throws Exception {
+        when(client.pinAdmission(eq(server), any(UUID.class), anyString())).thenReturn(true);
+        var pin = gate.pinForDispatch(player, owner, result);
+        tasks.remove().run();
+        assertTrue(pin.join());
+    }
+
     private void stubHeld() throws Exception {
         when(client.acquireAdmission(eq(server), any(UUID.class))).thenReturn(Optional.of(new PowerCoordinatorClient.Lease("a".repeat(32), 900_000)));
         when(client.releaseAdmission(eq(server), any(UUID.class), eq("a".repeat(32)))).thenReturn(true);
@@ -190,6 +197,7 @@ class AdmissionGateTest {
         assertTrue(gate.claimDispatch(UUID.randomUUID(), owner, result).isEmpty());
         assertTrue(gate.claimDispatch(player, new Object(), result).isEmpty());
         assertTrue(gate.claimDispatch(player, owner, null).isEmpty());
+        pinHeld(result);
         var dispatch = gate.claimDispatch(player, owner, result).orElseThrow();
         assertTrue(gate.claimDispatch(player, owner, result).isEmpty());
         var cleanup = dispatch.finish();
@@ -212,6 +220,7 @@ class AdmissionGateTest {
         stubHeld();
         var future = gate.acquire(enabled(), player, owner, "survival");
         tasks.remove().run();
+        pinHeld(future.join());
         var dispatch = gate.claimDispatch(player, owner, future.join()).orElseThrow();
         var cancellation = gate.cancel(player, owner);
         assertFalse(cancellation.isDone());
@@ -230,6 +239,7 @@ class AdmissionGateTest {
         stubHeld();
         var first = gate.acquire(enabled(), player, owner, "survival");
         tasks.remove().run();
+        pinHeld(first.join());
         var oldDispatch = gate.claimDispatch(player, owner, first.join()).orElseThrow();
         var cleanup = oldDispatch.finish();
         tasks.remove().run();
@@ -248,6 +258,7 @@ class AdmissionGateTest {
         when(client.releaseAdmission(eq(server), any(UUID.class), anyString())).thenReturn(false);
         var future = gate.acquire(enabled(), player, owner, "survival");
         tasks.remove().run();
+        pinHeld(future.join());
         var dispatch = gate.claimDispatch(player, owner, future.join()).orElseThrow();
         var cleanup = dispatch.finish();
         tasks.remove().run();
@@ -261,6 +272,7 @@ class AdmissionGateTest {
         stubHeld();
         var future = gate.acquire(enabled(), player, owner, "survival");
         tasks.remove().run();
+        pinHeld(future.join());
         var dispatch = gate.claimDispatch(player, owner, future.join()).orElseThrow();
         assertTrue(dispatch.finish().cancel(false));
         tasks.remove().run();
@@ -358,6 +370,7 @@ class AdmissionGateTest {
         assertTrue(gate.recoverOnReconnect(player, new Object()).isEmpty());
         tasks.remove().run();
         assertTrue(gate.recoverOnReconnect(player, new Object()).isEmpty());
+        pinHeld(future.join());
         gate.claimDispatch(player, owner, future.join()).orElseThrow();
         var cleanup = gate.cancel(player, owner);
         assertFalse(cleanup.isDone());

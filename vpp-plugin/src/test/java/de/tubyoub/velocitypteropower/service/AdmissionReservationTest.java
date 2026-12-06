@@ -222,9 +222,18 @@ class AdmissionReservationTest {
         assertEquals(UNCERTAIN, reservation.state());
     }
 
+    private void pinHeld() throws Exception {
+        when(client.pinAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        var pin = reservation.pinForDispatch();
+        runTask();
+        assertTrue(pin.join());
+    }
+
     @Test void dispatchRequiresHeldReservationAndCanOnlyBeClaimedOnce() throws Exception {
         assertFalse(reservation.claimDispatch());
         acquireHeld();
+        assertFalse(reservation.claimDispatch());
+        pinHeld();
         assertTrue(reservation.claimDispatch());
         assertFalse(reservation.claimDispatch());
         reservation.finishDispatch();
@@ -244,6 +253,7 @@ class AdmissionReservationTest {
     @Test void cancellationDuringDispatchDefersReleaseUntilSettled() throws Exception {
         acquireHeld();
         when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        pinHeld();
         assertTrue(reservation.claimDispatch());
         var cleanup = reservation.cancel();
         var duplicate = reservation.cancel();
@@ -265,6 +275,7 @@ class AdmissionReservationTest {
     @Test void explicitReleaseCannotBypassPendingDispatch() throws Exception {
         acquireHeld();
         when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        pinHeld();
         assertTrue(reservation.claimDispatch());
         assertThrows(CompletionException.class, () -> reservation.release().join());
         assertEquals(HELD, reservation.state());
@@ -278,6 +289,7 @@ class AdmissionReservationTest {
     @Test void failedDeferredReleaseRetainsUncertainty() throws Exception {
         acquireHeld();
         when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(false);
+        pinHeld();
         assertTrue(reservation.claimDispatch());
         var cleanup = reservation.cancel();
         reservation.finishDispatch();
@@ -290,6 +302,7 @@ class AdmissionReservationTest {
     @Test void cancelledCleanupObserverDoesNotSuppressDeferredRelease() throws Exception {
         acquireHeld();
         when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        pinHeld();
         assertTrue(reservation.claimDispatch());
         assertTrue(reservation.cancel().cancel(false));
         reservation.finishDispatch();
@@ -330,6 +343,34 @@ class AdmissionReservationTest {
         assertTrue(result.join());
         assertFalse(delayed.isUsable());
         assertFalse(delayed.claimDispatch());
+    }
+
+    @Test void lostPinResponseCannotAuthorizeAndKnownTokenCanBeReleased() throws Exception {
+        acquireHeld();
+        when(client.pinAdmission(server, reservation.requestId(), token)).thenThrow(new IOException());
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        var pin = reservation.pinForDispatch();
+        runTask();
+        assertThrows(CompletionException.class, pin::join);
+        assertFalse(reservation.claimDispatch());
+        var cleanup = reservation.cancel();
+        runTask();
+        assertTrue(cleanup.join());
+    }
+
+    @Test void cancellationDuringPinWaitsAndPreventsDispatch() throws Exception {
+        acquireHeld();
+        when(client.pinAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        var pin = reservation.pinForDispatch();
+        var cleanup = reservation.cancel();
+        assertFalse(cleanup.isDone());
+        assertFalse(reservation.claimDispatch());
+        runTask();
+        assertFalse(pin.join());
+        runTask();
+        assertTrue(cleanup.join());
+        assertFalse(reservation.claimDispatch());
     }
 
 }

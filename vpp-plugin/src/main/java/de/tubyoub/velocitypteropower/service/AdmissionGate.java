@@ -105,6 +105,12 @@ public final class AdmissionGate {
                 && result.entry().reservation().isUsable();
     }
 
+    /** Persist protection for the exact live reservation before dispatch. */
+    public CompletableFuture<Boolean> pinForDispatch(UUID player, Object owner, Result result) {
+        if (!isCurrentReservation(player, owner, result)) return CompletableFuture.completedFuture(false);
+        return result.entry().reservation().pinForDispatch();
+    }
+
     /** Claim the exact reservation for a single backend connection attempt. */
     public java.util.Optional<Dispatch> claimDispatch(UUID player, Object owner, Result result) {
         if (!isCurrentReservation(player, owner, result)) return java.util.Optional.empty();

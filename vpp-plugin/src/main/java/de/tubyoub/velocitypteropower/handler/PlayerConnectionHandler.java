@@ -685,6 +685,61 @@ public class PlayerConnectionHandler {
    * still allowed to its exact original backend.
    */
   @Subscribe(priority = Short.MIN_VALUE, order = PostOrder.CUSTOM)
+  public EventTask onServerPreConnectAdmissionFinalEvent(ServerPreConnectEvent event) {
+    Player player = event.getPlayer();
+    UUID id = player.getUniqueId();
+    PendingAdmission pending = pendingAdmissions.get(id);
+    RegisteredServer target = event.getOriginalServer();
+    // Only a new, exact allowed route needs a remote pin. Existing retries
+    // retain their original claimed protection; all other cases use the
+    // existing synchronous denial/cleanup checks.
+    if (startupPowerSettings == null
+        || startupPowerSettings.mode() != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
+        || admissionGate == null || pending == null || pending.owner() != player
+        || !pending.target().equalsIgnoreCase(target.getServerInfo().getName())
+        || coordinatedDispatches.containsKey(id)
+        || !event.getResult().isAllowed()
+        || event.getResult().getServer().filter(target::equals).isEmpty()
+        || !admissionGate.isCurrentReservation(id, player, pending.result())) {
+      onServerPreConnectAdmissionFinal(event);
+      return null;
+    }
+    event.setResult(ServerPreConnectEvent.ServerResult.denied());
+    return EventTask.withContinuation(continuation -> {
+      try {
+        admissionGate.pinForDispatch(id, player, pending.result()).whenComplete((pinned, failure) -> {
+          try {
+            if (Boolean.TRUE.equals(pinned) && failure == null
+                && pendingAdmissions.get(id) == pending
+                && hasVirtualPostLoginAdmission(player)
+                && admissionGate.isCurrentReservation(id, player, pending.result())
+                && !coordinatedDispatches.containsKey(id)) {
+              event.setResult(ServerPreConnectEvent.ServerResult.allowed(target));
+              onServerPreConnectAdmissionFinal(event);
+            } else {
+              event.setResult(ServerPreConnectEvent.ServerResult.denied());
+              if (pendingAdmissions.get(id) == pending && !coordinatedDispatches.containsKey(id)) {
+                cancelPendingAdmission(player, pending.target(), "dispatch protection not confirmed");
+              }
+            }
+          } catch (RuntimeException error) {
+            event.setResult(ServerPreConnectEvent.ServerResult.denied());
+            logger.warn("Final admission pin handling failed for {}", id);
+          } finally {
+            continuation.resume();
+          }
+        });
+      } catch (RuntimeException error) {
+        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        if (pendingAdmissions.get(id) == pending && !coordinatedDispatches.containsKey(id)) {
+          cancelPendingAdmission(player, pending.target(), "dispatch protection request failed");
+        }
+        continuation.resume();
+      }
+    });
+  }
+
+  // Synchronous final policy; a real claim requires a confirmed durable pin.
   public void onServerPreConnectAdmissionFinal(ServerPreConnectEvent event) {
     if (startupPowerSettings == null
         || startupPowerSettings.mode()

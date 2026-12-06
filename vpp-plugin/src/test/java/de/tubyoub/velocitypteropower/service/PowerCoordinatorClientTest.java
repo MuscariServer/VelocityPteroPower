@@ -222,4 +222,19 @@ class PowerCoordinatorClientTest {
         assertEquals(123456L, client.acquireAdmission(serverId, requestId).orElseThrow().remainingMillis());
     }
 
+    @Test void pinRequiresAuthenticatedExactTokenAndBooleanResponse() throws Exception {
+        response = "{\"pinned\":true}";
+        assertTrue(client.pinAdmission(serverId, requestId, TOKEN));
+        assertEquals("/v1/admission/pin", path.get());
+        assertEquals("Bearer " + SECRET, auth.get());
+        var json = new ObjectMapper().readTree(body.get());
+        assertEquals(TOKEN, json.get("token").asText());
+        assertEquals(serverId.toString(), json.get("server_uuid").asText());
+        assertEquals(requestId.toString(), json.get("request_id").asText());
+        response = "{\"pinned\":false}";
+        assertFalse(client.pinAdmission(serverId, requestId, TOKEN));
+        response = "{\"pinned\":\"true\"}";
+        assertThrows(IOException.class, () -> client.pinAdmission(serverId, requestId, TOKEN));
+    }
+
 }

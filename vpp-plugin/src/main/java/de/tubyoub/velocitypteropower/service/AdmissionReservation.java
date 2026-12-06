@@ -27,6 +27,8 @@ public final class AdmissionReservation {
     private final UUID requestId = UUID.randomUUID();
     private State state = State.NEW;
     private String token;
+    private boolean dispatchPinned;
+    private CompletableFuture<Boolean> pinOperation;
     private boolean dispatchClaimed;
     private boolean dispatchPending;
     private CompletableFuture<Boolean> acquisition;
@@ -61,11 +63,41 @@ public final class AdmissionReservation {
         return state == State.UNCERTAIN && !dispatchPending;
     }
 
+    /**
+     * Persist dispatch protection on MCAM before a backend connection is allowed.
+     * A lost response cannot authorize dispatch. The known token can still be
+     * released when no dispatch was started. Cancellation waits for this RPC.
+     */
+    public synchronized CompletableFuture<Boolean> pinForDispatch() {
+        if (!isUsable() || dispatchClaimed) return CompletableFuture.completedFuture(false);
+        if (pinOperation != null) return pinOperation.copy();
+        String heldToken = token;
+        try {
+            pinOperation = CompletableFuture.supplyAsync(() -> {
+                try {
+                    boolean pinned = client.pinAdmission(server, requestId, heldToken);
+                    synchronized (this) {
+                        dispatchPinned = pinned;
+                        return pinned && isUsable();
+                    }
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new CompletionException(error);
+                } catch (IOException | RuntimeException error) {
+                    throw new CompletionException(error);
+                }
+            }, worker);
+        } catch (RuntimeException error) {
+            pinOperation = CompletableFuture.failedFuture(error);
+        }
+        return pinOperation.copy();
+    }
+
     /** Claim one dispatch before invoking external connection code.
      * Cleanup is deferred until the caller confirms that the dispatch has settled.
      */
     public synchronized boolean claimDispatch() {
-        if (!isUsable() || dispatchClaimed) return false;
+        if (!isUsable() || !dispatchPinned || dispatchClaimed) return false;
         dispatchClaimed = true;
         dispatchPending = true;
         return true;
@@ -123,6 +155,10 @@ public final class AdmissionReservation {
         cancellation = new CompletableFuture<>();
         var result = cancellation;
         if (dispatchPending) return result.copy();
+        if (pinOperation != null && !pinOperation.isDone()) {
+            pinOperation.whenComplete((pinned, error) -> finishCancellation(result));
+            return result.copy();
+        }
         if (state == State.NEW) {
             state = State.DENIED;
             result.complete(true);
@@ -154,7 +190,7 @@ public final class AdmissionReservation {
         if (state == State.RELEASED || state == State.DENIED) {
             return CompletableFuture.completedFuture(true);
         }
-        if (state != State.HELD || dispatchPending) {
+        if (state != State.HELD || dispatchPending || (pinOperation != null && !pinOperation.isDone())) {
             return CompletableFuture.failedFuture(new IllegalStateException("Admission not releasable"));
         }
         state = State.RELEASING;

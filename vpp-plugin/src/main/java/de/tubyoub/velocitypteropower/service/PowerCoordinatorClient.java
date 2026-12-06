@@ -79,6 +79,20 @@ public final class PowerCoordinatorClient {
         return Optional.of(new Lease(token.asText(), remaining.longValue()));
     }
 
+    public boolean pinAdmission(UUID server, UUID requestId, String token)
+            throws IOException, InterruptedException {
+        if (token == null || !token.matches("[0-9a-f]{32}")) {
+            throw new IllegalArgumentException("Invalid reservation token");
+        }
+        JsonNode result = post("/v1/admission/pin", Map.of(
+                "server_uuid", server.toString(), "request_id", requestId.toString(), "token", token));
+        JsonNode pinned = result.get("pinned");
+        if (pinned == null || !pinned.isBoolean()) {
+            throw new IOException("Invalid coordinator pin response");
+        }
+        return pinned.booleanValue();
+    }
+
     public boolean releaseAdmission(UUID server, UUID requestId, String token)
             throws IOException, InterruptedException {
         if (token == null || !token.matches("[0-9a-f]{32}")) {
