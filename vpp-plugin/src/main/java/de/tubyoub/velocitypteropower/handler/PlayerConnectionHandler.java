@@ -637,6 +637,108 @@ public class PlayerConnectionHandler {
         });
   }
 
+
+  /**
+   * Final admission check after other ServerPreConnect listeners have had a
+   * chance to deny or reroute. A reservation is claimed only when the event is
+   * still allowed to its exact original backend.
+   */
+  @Subscribe(priority = Integer.MIN_VALUE)
+  public void onServerPreConnectAdmissionFinal(ServerPreConnectEvent event) {
+    if (startupPowerSettings == null
+        || startupPowerSettings.mode()
+            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
+        || admissionGate == null) {
+      return;
+    }
+    Player player = event.getPlayer();
+    UUID playerId = player.getUniqueId();
+    String target = event.getOriginalServer().getServerInfo().getName();
+    PendingAdmission pending = pendingAdmissions.get(playerId);
+    if (pending == null || pending.owner() != player
+        || !pending.target().equalsIgnoreCase(target)) {
+      return;
+    }
+    if (!admissionGate.isCurrentReservation(playerId, player, pending.result())) {
+      event.setResult(ServerPreConnectEvent.ServerResult.denied());
+      cancelPendingAdmission(player, target, "reservation no longer current");
+      return;
+    }
+
+    boolean originalTargetAllowed = event.getResult().isAllowed()
+        && event.getResult().getServer().filter(event.getOriginalServer()::equals).isPresent();
+    if (originalTargetAllowed) {
+      CoordinatedDispatch existing = coordinatedDispatches.get(playerId);
+      if (existing != null) {
+        PendingConnect active = pendingConnects.get(playerId);
+        boolean retry = existing.owner() == player
+            && existing.target().equalsIgnoreCase(target)
+            && existing.startedOrSettled().get()
+            && active != null && active.owner == player && !active.cancelled
+            && active.transferRequested && active.serverName.equalsIgnoreCase(target);
+        if (!retry) {
+          event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        }
+        return;
+      }
+      try {
+        claimAndTrackAdmissionDispatch(event, pending.result());
+        if (!authorizeTrackedConnectionStart(player, event.getOriginalServer())) {
+          event.setResult(ServerPreConnectEvent.ServerResult.denied());
+          settleUnstartedCoordinatedDispatch(player, target);
+        }
+      } catch (RuntimeException failure) {
+        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        logger.warn("Admission dispatch authorization failed for {} -> {}: {}",
+            player.getUsername(), target, failure.toString());
+        cancelPendingAdmission(player, target, "dispatch authorization failed");
+      }
+      return;
+    }
+
+    if (!isWaitingForTarget(player, target)) {
+      cancelPendingAdmission(player, target, "connection denied or rerouted");
+    }
+  }
+
+  private boolean isWaitingForTarget(Player player, String target) {
+    Set<UUID> queued = waitingPlayers.get(target);
+    if (queued != null && queued.contains(player.getUniqueId())) return true;
+    if (configurationHolding.isWaiting(player, target)) return true;
+    var virtual = virtualLimbo;
+    return virtual != null && virtual.find(player.getUniqueId())
+        .map(session -> session.ticket().target().equalsIgnoreCase(target))
+        .orElse(false);
+  }
+
+  private void cancelPendingAdmission(Player player, String target, String reason) {
+    if (player == null || target == null || admissionGate == null) return;
+    UUID playerId = player.getUniqueId();
+    PendingAdmission pending = pendingAdmissions.get(playerId);
+    if (pending == null || pending.owner() != player
+        || !pending.target().equalsIgnoreCase(target)) return;
+    admissionGate.cancelAttempt(playerId, player, pending.result()).whenComplete((released, failure) -> {
+      if (failure == null && Boolean.TRUE.equals(released)) {
+        pendingAdmissions.remove(playerId, pending);
+        logger.debug("Released pending admission for {} -> {} ({})",
+            playerId, target, reason);
+      } else {
+        logger.warn("Pending admission cleanup not confirmed for {} -> {} ({})",
+            playerId, target, reason);
+      }
+    });
+  }
+
+  private void forgetPendingAdmission(Player player, String target) {
+    if (player == null || target == null) return;
+    UUID playerId = player.getUniqueId();
+    PendingAdmission pending = pendingAdmissions.get(playerId);
+    if (pending != null && pending.owner() == player
+        && pending.target().equalsIgnoreCase(target)) {
+      pendingAdmissions.remove(playerId, pending);
+    }
+  }
+
   /**
    * Revalidate an asynchronous result before handing it to the connection lifecycle.
    * This is an eligibility check only, not permission to dispatch a connection.
