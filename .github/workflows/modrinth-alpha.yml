@@ -22,6 +22,8 @@ concurrency:
 
 jobs:
   publish:
+    # The fork's experimental integration branch must only produce CI artifacts.
+    if: github.repository != 'Naini0712/VelocityPteroPower' || github.ref_name != 'feature/virtual-limbo-support'
     runs-on: ubuntu-latest
 
     steps:

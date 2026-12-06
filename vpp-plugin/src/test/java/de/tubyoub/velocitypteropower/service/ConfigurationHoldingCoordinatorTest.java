@@ -19,7 +19,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BiConsumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -50,6 +49,7 @@ class ConfigurationHoldingCoordinatorTest {
         when(player.getProtocolState()).thenReturn(ProtocolState.CONFIGURATION);
         when(player.getCurrentServer()).thenReturn(Optional.empty());
         when(proxy.getPlayer(id)).thenReturn(Optional.of(player));
+        when(proxy.getServer("modded")).thenReturn(Optional.of(target));
         when(target.getServerInfo()).thenReturn(new ServerInfo("modded", new InetSocketAddress("localhost", 25565)));
         when(event.getPlayer()).thenReturn(player);
         when(event.getOriginalServer()).thenReturn(target);
@@ -148,5 +148,28 @@ class ConfigurationHoldingCoordinatorTest {
         assertNull(start());
         verifyNoInteractions(gateway, enqueue);
         verify(continuation).resume();
+    }
+
+    @Test void replacedBackendRegistrationCannotResumeOldRoute() {
+        var session = start();
+        var replacement = mock(RegisteredServer.class);
+        when(proxy.getServer("modded")).thenReturn(Optional.of(replacement));
+        assertFalse(coordinator.ready(session));
+        assertStopped();
+        assertEquals(ConfigurationHoldingCoordinator.Outcome.CANCELLED, outcome.get());
+    }
+
+    @Test void timeoutQueuedOnWorkerCannotRaceIntoSuccessfulResume() {
+        var worker = mock(java.util.concurrent.Executor.class);
+        var other = new ConfigurationHoldingCoordinator(proxy, gateway, mock(Logger.class), worker);
+        other.hold(event, 600, enqueue, (s, result) -> outcome.set(result)).execute(continuation);
+        var session = other.find(player);
+        deadline.run();
+        verify(worker).execute(any(Runnable.class));
+        verifyNoInteractions(continuation);
+        assertFalse(other.ready(session));
+        assertEquals(ConfigurationHoldingCoordinator.Outcome.CANCELLED, outcome.get());
+        verify(continuation).resume();
+        assertNull(other.find(player));
     }
 }

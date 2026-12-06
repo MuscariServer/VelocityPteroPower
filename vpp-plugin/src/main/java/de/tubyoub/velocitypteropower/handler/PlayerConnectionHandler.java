@@ -374,9 +374,17 @@ public class PlayerConnectionHandler {
   public PlayerConnectionHandler(ProxyServer proxyServer, VelocityPteroPower plugin,
       de.tubyoub.velocitypteropower.service.AdmissionGate admissionGate,
       de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings startupPowerSettings) {
+    this(proxyServer, plugin, admissionGate, startupPowerSettings, ConfigurationHoldingGateway.velocity());
+  }
+
+  PlayerConnectionHandler(ProxyServer proxyServer, VelocityPteroPower plugin,
+      AdmissionGate admissionGate,
+      de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings startupPowerSettings,
+      ConfigurationHoldingGateway configurationGateway) {
     this.proxyServer = proxyServer;
     this.configurationHolding = new ConfigurationHoldingCoordinator(
-        proxyServer, ConfigurationHoldingGateway.velocity(), log);
+        proxyServer, configurationGateway, log,
+        task -> proxyServer.getScheduler().buildTask(plugin, task).schedule());
     this.plugin = plugin;
     this.logger = plugin.getFilteredLogger();
     this.configurationManager = plugin.getConfigurationManager();
@@ -958,7 +966,9 @@ public class PlayerConnectionHandler {
           if (current != null && current != player) return;
           if (outcome == ConfigurationHoldingCoordinator.Outcome.READY) {
             configurationDispatches.put(player.getUniqueId(), new ConfigurationDispatch(player, target));
-            clearPendingConnectState(player.getUniqueId()); // persistent entry clears on actual join
+            // A later routing listener can redirect or deny the original event.
+            // Never let the persisted target override that decision.
+            removeWaitingPlayer(player.getUniqueId(), target);
           } else if (outcome == ConfigurationHoldingCoordinator.Outcome.DISCONNECTED) {
             clearPendingConnectState(player.getUniqueId()); // preserve reconnect TTL
           } else {
@@ -974,8 +984,8 @@ public class PlayerConnectionHandler {
       String serverId,
       PteroServerInfo serverInfo) {
     boolean configuration = wantsConfigurationHolding(event, serverName);
-    if (configuration && !canConfigurationHold(event, player)) {
-      rejectConnection(event, player, Component.text("Configuration waiting requires a supported initial login."));
+    if (configuration && (!canConfigurationHold(event, player) || !configurationHolding.available(player))) {
+      rejectConnection(event, player, Component.text("Configuration waiting requires a compatible initial login and Velocity runtime."));
       return null;
     }
     if (startingServers.contains(serverName) && event.getPreviousServer() != null) {
@@ -1323,18 +1333,14 @@ public class PlayerConnectionHandler {
               public void run() {
                 Set<UUID> waiting = waitingPlayers.get(targetServerName);
                 if (waiting == null || waiting.isEmpty()) {
-                  activeStartupWatchers.remove(targetServerName);
-                  startupWatcherDeadlines.remove(targetServerName);
-                  settlingServers.remove(targetServerName);
+                  finishStartupWatcher(targetServerName, targetServerInfo);
                   return;
                 }
 
                 pruneInactiveWaiters(targetServerName, waiting);
                 if (waiting.isEmpty()) {
-                  activeStartupWatchers.remove(targetServerName);
-                  startupWatcherDeadlines.remove(targetServerName);
-                  settlingServers.remove(targetServerName);
                   clearStartingStateIfEmpty(targetServerName);
+                  finishStartupWatcher(targetServerName, targetServerInfo);
                   return;
                 }
 
@@ -1369,8 +1375,7 @@ public class PlayerConnectionHandler {
                     settlingServers.remove(targetServerName);
                     Set<UUID> stillWaiting = waitingPlayers.get(targetServerName);
                     if (stillWaiting == null || stillWaiting.isEmpty()) {
-                      activeStartupWatchers.remove(targetServerName);
-                      startupWatcherDeadlines.remove(targetServerName);
+                      finishStartupWatcher(targetServerName, targetServerInfo);
                       return;
                     }
                     // Re-verify after settle
@@ -1378,8 +1383,11 @@ public class PlayerConnectionHandler {
                       logger.info(
                           "Server {} failed re-verify after settle. Resuming poll.",
                           targetServerName);
-                      activeStartupWatchers.remove(targetServerName);
-                      ensureServerStartupWatcher(targetServerName, targetServerInfo);
+                      synchronized (configurationHolding) {
+                        startupWatcherDeadlines.remove(targetServerName);
+                        activeStartupWatchers.remove(targetServerName);
+                        ensureServerStartupWatcher(targetServerName, targetServerInfo);
+                      }
                       return;
                     }
                     logger.info(
@@ -1390,8 +1398,7 @@ public class PlayerConnectionHandler {
                       proxyServer.getPlayer(playerId).ifPresent(p ->
                           connectPlayerToServer(p, targetServerName, true));
                     }
-                    activeStartupWatchers.remove(targetServerName);
-                    startupWatcherDeadlines.remove(targetServerName);
+                    finishStartupWatcher(targetServerName, targetServerInfo);
                   };
                   if (settleSeconds <= 0) {
                     connectAll.run();
@@ -1421,7 +1428,28 @@ public class PlayerConnectionHandler {
         .schedule();
   }
 
+  private void finishStartupWatcher(String target, PteroServerInfo info) {
+    synchronized (configurationHolding) {
+      startupWatcherDeadlines.remove(target);
+      settlingServers.remove(target);
+      activeStartupWatchers.remove(target);
+      // A hold can be enqueued while the previous watcher is dispatching
+      // its snapshot. Do not strand a newly registered configuration waiter.
+      Set<UUID> remaining = waitingPlayers.get(target);
+      if (remaining != null && remaining.stream().anyMatch(id ->
+          proxyServer.getPlayer(id).map(p -> configurationHolding.isWaiting(p, target)).orElse(false))) {
+        ensureServerStartupWatcher(target, info);
+      }
+    }
+  }
+
   private void handleStartupTimeout(String targetServerName, Set<UUID> waiting) {
+    synchronized (configurationHolding) {
+      handleStartupTimeoutLocked(targetServerName, waiting);
+    }
+  }
+
+  private void handleStartupTimeoutLocked(String targetServerName, Set<UUID> waiting) {
     UUID observedGeneration;
     synchronized (startingServers) {
       observedGeneration = plugin.getStartingServerGenerations().get(targetServerName);
@@ -1626,6 +1654,12 @@ public class PlayerConnectionHandler {
   }
 
   private void pruneInactiveWaiters(String targetServerName, Set<UUID> waiting) {
+    synchronized (configurationHolding) {
+      pruneInactiveWaitersLocked(targetServerName, waiting);
+    }
+  }
+
+  private void pruneInactiveWaitersLocked(String targetServerName, Set<UUID> waiting) {
     for (UUID playerId : new HashSet<>(waiting)) {
       Optional<Player> playerOpt = proxyServer.getPlayer(playerId);
       if (playerOpt.isEmpty()) {

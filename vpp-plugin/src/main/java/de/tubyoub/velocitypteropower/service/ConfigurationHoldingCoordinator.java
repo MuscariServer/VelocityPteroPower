@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
@@ -23,6 +24,7 @@ public final class ConfigurationHoldingCoordinator {
     private final ProxyServer proxy;
     private final ConfigurationHoldingGateway gateway;
     private final Logger logger;
+    private final Executor terminalExecutor;
     private final Map<UUID, Session> sessions = new HashMap<>();
     private boolean closed;
 
@@ -35,6 +37,7 @@ public final class ConfigurationHoldingCoordinator {
         private ScheduledFuture<?> keepAlive;
         private ScheduledFuture<?> deadline;
         private boolean finished;
+        private boolean cancellationQueued;
         private Session(ServerPreConnectEvent event, Continuation continuation,
                         BiConsumer<Session, Outcome> completion) {
             this.event = event;
@@ -48,9 +51,25 @@ public final class ConfigurationHoldingCoordinator {
     }
 
     public ConfigurationHoldingCoordinator(ProxyServer proxy, ConfigurationHoldingGateway gateway, Logger logger) {
+        this(proxy, gateway, logger, Runnable::run);
+    }
+
+    public ConfigurationHoldingCoordinator(ProxyServer proxy, ConfigurationHoldingGateway gateway,
+                                           Logger logger, Executor terminalExecutor) {
         this.proxy = proxy;
         this.gateway = gateway;
         this.logger = logger;
+        this.terminalExecutor = terminalExecutor;
+    }
+
+    /** Validate the optional runtime bridge before claiming a cold start. */
+    public boolean available(Player player) {
+        try {
+            return !gateway.open(player).eventLoop().isShutdown();
+        } catch (RuntimeException | LinkageError failure) {
+            logger.warn("Configuration holding unavailable: {}", failure.toString());
+            return false;
+        }
     }
 
     private boolean eligible(Session s) {
@@ -59,6 +78,7 @@ public final class ConfigurationHoldingCoordinator {
                 && s.player.getProtocolState() == ProtocolState.CONFIGURATION
                 && s.player.getCurrentServer().isEmpty()
                 && s.event.getPreviousServer() == null
+                && proxy.getServer(s.target).filter(s.event.getOriginalServer()::equals).isPresent()
                 && s.event.getResult().isAllowed()
                 && s.event.getResult().getServer().filter(s.event.getOriginalServer()::equals).isPresent();
     }
@@ -81,7 +101,7 @@ public final class ConfigurationHoldingCoordinator {
                     () -> tick(s, transport.keepAlive()), 5, 5, TimeUnit.SECONDS);
             // Failsafe for a lost watcher or stalled queue; the shared watcher normally decides first.
             s.deadline = transport.eventLoop().schedule(
-                    () -> cancel(s, Component.text("Timed out waiting for the requested server.")),
+                    () -> requestCancel(s, Component.text("Timed out waiting for the requested server.")),
                     Math.max(1L, timeoutSeconds), TimeUnit.SECONDS);
             enqueue.run();
             logger.info("Configuration holding started for {} -> {}.", s.player.getUsername(), s.target);
@@ -104,16 +124,32 @@ public final class ConfigurationHoldingCoordinator {
     }
 
     private synchronized void tick(Session s, Runnable send) {
-        if (!owns(s)) return;
+        if (!owns(s) || s.cancellationQueued) return;
         if (!eligible(s)) {
-            finish(s, Outcome.CANCELLED, Component.text("Server waiting ended. Please reconnect."));
+            requestCancel(s, Component.text("Server waiting ended. Please reconnect."));
             return;
         }
         try {
             send.run();
         } catch (RuntimeException | LinkageError failure) {
             logger.warn("Configuration holding KeepAlive failed: {}", failure.toString());
-            finish(s, Outcome.CANCELLED, Component.text("Server waiting is unavailable. Please reconnect."));
+            requestCancel(s, Component.text("Server waiting is unavailable. Please reconnect."));
+        }
+    }
+
+    /** Do not perform queue persistence or other terminal hooks on the Netty loop. */
+    private synchronized void requestCancel(Session s, Component reason) {
+        if (!owns(s) || s.cancellationQueued) return;
+        s.cancellationQueued = true;
+        if (s.keepAlive != null) {
+            s.keepAlive.cancel(false);
+            s.keepAlive = null;
+        }
+        try {
+            terminalExecutor.execute(() -> cancel(s, reason));
+        } catch (RuntimeException failure) {
+            // If the scheduler is shutting down, still release the event.
+            cancel(s, reason);
         }
     }
 
@@ -134,10 +170,9 @@ public final class ConfigurationHoldingCoordinator {
     /** Call only after the startup watcher has revalidated the target and access. */
     public synchronized boolean ready(Session s) {
         if (!owns(s)) return false;
-        boolean allow = eligible(s);
-        finish(s, allow ? Outcome.READY : Outcome.CANCELLED,
-                allow ? null : Component.text("Server waiting ended. Please reconnect."));
-        return allow;
+        boolean allow = !s.cancellationQueued && eligible(s);
+        return finish(s, allow ? Outcome.READY : Outcome.CANCELLED,
+                allow ? null : Component.text("Server waiting ended. Please reconnect.")) == Outcome.READY;
     }
 
     public synchronized void cancel(Session s, Component reason) {
@@ -151,8 +186,8 @@ public final class ConfigurationHoldingCoordinator {
         return true;
     }
 
-    private void finish(Session s, Outcome outcome, Component reason) {
-        if (!owns(s)) return;
+    private Outcome finish(Session s, Outcome outcome, Component reason) {
+        if (!owns(s)) return null;
         s.finished = true;
         if (s.keepAlive != null) s.keepAlive.cancel(false);
         if (s.deadline != null) s.deadline.cancel(false);
@@ -176,6 +211,7 @@ public final class ConfigurationHoldingCoordinator {
                 s.continuation.resume();
             }
         }
+        return outcome;
     }
 
     public synchronized void shutdown() {

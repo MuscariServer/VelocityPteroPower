@@ -271,4 +271,35 @@ class ConfigurationManagerTest {
         manager.loadConfig();
         assertThat(manager.getPowerCoordinatorSettings().mode()).isEqualTo(DISABLED);
     }
+
+    @Test void absentInitialHoldingRetainsLegacyVirtualSetting() throws Exception {
+        writeCoordinator("");
+        manager.loadConfig();
+        assertThat(manager.getInitialHoldingMode("survival"))
+                .isEqualTo(ConfigurationManager.InitialHoldingMode.INHERIT);
+        assertThat(manager.hasExplicitInitialHolding()).isFalse();
+    }
+
+    @Test void initialHoldingReadsDefaultAndCaseInsensitiveOverrides() throws Exception {
+        writeCoordinator("""
+                initialHolding:
+                  defaultMode: LEGACY
+                  serverOverrides:
+                    Survival: configuration
+                    lobby: VIRTUAL_LIMBO
+                """);
+        manager.loadConfig();
+        assertThat(manager.getInitialHoldingMode("survival"))
+                .isEqualTo(ConfigurationManager.InitialHoldingMode.CONFIGURATION);
+        assertThat(manager.getInitialHoldingMode("LOBBY"))
+                .isEqualTo(ConfigurationManager.InitialHoldingMode.VIRTUAL_LIMBO);
+        assertThat(manager.getInitialHoldingMode("other"))
+                .isEqualTo(ConfigurationManager.InitialHoldingMode.LEGACY);
+        assertThat(manager.hasExplicitInitialHolding()).isTrue();
+        writeCoordinator("initialHolding:\n  defaultMode: INHERIT\n");
+        manager.loadConfig();
+        assertThat(manager.getInitialHoldingMode("survival"))
+                .isEqualTo(ConfigurationManager.InitialHoldingMode.INHERIT);
+        assertThat(manager.hasExplicitInitialHolding()).isFalse();
+    }
 }

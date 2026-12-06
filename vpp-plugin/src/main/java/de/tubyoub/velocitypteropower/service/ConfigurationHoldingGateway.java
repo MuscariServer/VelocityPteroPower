@@ -16,6 +16,10 @@ public interface ConfigurationHoldingGateway {
             try {
                 Method getConnection = player.getClass().getMethod("getConnection");
                 Method send = player.getClass().getMethod("sendKeepAlive");
+                if (player.getClass().getMethod("getConnectedServer").invoke(player) != null
+                        || player.getClass().getMethod("getConnectionInFlight").invoke(player) != null) {
+                    throw new IllegalStateException("Backend connection already exists");
+                }
                 Object connection = getConnection.invoke(player);
                 Object loop = connection.getClass().getMethod("eventLoop").invoke(connection);
                 if (!(loop instanceof ScheduledExecutorService executor)) {
