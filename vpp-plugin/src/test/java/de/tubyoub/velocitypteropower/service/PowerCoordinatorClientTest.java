@@ -29,7 +29,7 @@ class PowerCoordinatorClientTest {
     private final AtomicReference<String> path = new AtomicReference<>();
     private final AtomicReference<String> method = new AtomicReference<>();
     private final AtomicInteger calls = new AtomicInteger();
-    private volatile String response = "{\"token\":\"" + TOKEN + "\"}";
+    private volatile String response = "{\"token\":\"" + TOKEN + "\",\"remaining_ms\":900000}";
     private volatile String contentType = "application/json";
     private volatile int status = 200;
     private HttpServer server;
@@ -68,7 +68,7 @@ class PowerCoordinatorClientTest {
     }
 
     @Test void acquireSendsAuthenticatedRequest() throws Exception {
-        assertEquals(TOKEN, client.acquireAdmission(serverId, requestId).orElseThrow());
+        assertEquals(TOKEN, client.acquireAdmission(serverId, requestId).orElseThrow().token());
         assertEquals("/v1/admission/acquire", path.get());
         assertEquals("POST", method.get());
         assertEquals("Bearer " + SECRET, auth.get());
@@ -184,9 +184,9 @@ class PowerCoordinatorClientTest {
     }
 
     @Test void responseSizeBoundaryIsEnforced() throws Exception {
-        String valid = "{\"token\":\"" + TOKEN + "\"}";
+        String valid = "{\"token\":\"" + TOKEN + "\",\"remaining_ms\":900000}";
         response = valid + " ".repeat(4096 - valid.length());
-        assertEquals(TOKEN, client.acquireAdmission(serverId, requestId).orElseThrow());
+        assertEquals(TOKEN, client.acquireAdmission(serverId, requestId).orElseThrow().token());
         response += " ";
         assertThrows(IOException.class, () -> client.acquireAdmission(serverId, requestId));
     }
@@ -211,4 +211,15 @@ class PowerCoordinatorClientTest {
             }
         });
     }
+    @Test void leaseDurationMustBePresentAndValid() throws Exception {
+        for (String invalid : new String[]{"", ",\"remaining_ms\":-1",
+                ",\"remaining_ms\":86400001", ",\"remaining_ms\":1.5",
+                ",\"remaining_ms\":\"900000\""}) {
+            response = "{\"token\":\"" + TOKEN + "\"" + invalid + "}";
+            assertThrows(IOException.class, () -> client.acquireAdmission(serverId, requestId));
+        }
+        response = "{\"token\":\"" + TOKEN + "\",\"remaining_ms\":123456}";
+        assertEquals(123456L, client.acquireAdmission(serverId, requestId).orElseThrow().remainingMillis());
+    }
+
 }

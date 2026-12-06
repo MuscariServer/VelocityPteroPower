@@ -4,6 +4,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.io.IOException;
 
 /**
@@ -16,6 +18,12 @@ public final class AdmissionReservation {
     private final PowerCoordinatorClient client;
     private final Executor worker;
     private final UUID server;
+    // Refuse a new dispatch unless there is at least this much lease left.
+    // This is a conservative admission margin, not proof that an in-flight
+    // backend connection has a bounded lifetime.
+    static final long DISPATCH_MARGIN_NANOS = TimeUnit.SECONDS.toNanos(120);
+    private final LongSupplier nanoTime;
+    private long leaseDeadlineNanos;
     private final UUID requestId = UUID.randomUUID();
     private State state = State.NEW;
     private String token;
@@ -26,9 +34,15 @@ public final class AdmissionReservation {
     private CompletableFuture<Boolean> cancellation;
 
     public AdmissionReservation(PowerCoordinatorClient client, Executor worker, UUID server) {
+        this(client, worker, server, System::nanoTime);
+    }
+
+    AdmissionReservation(PowerCoordinatorClient client, Executor worker, UUID server,
+                         LongSupplier nanoTime) {
         this.client = java.util.Objects.requireNonNull(client);
         this.worker = java.util.Objects.requireNonNull(worker);
         this.server = java.util.Objects.requireNonNull(server);
+        this.nanoTime = java.util.Objects.requireNonNull(nanoTime);
     }
 
     public synchronized State state() {
@@ -36,7 +50,8 @@ public final class AdmissionReservation {
     }
 
     public synchronized boolean isUsable() {
-        return state == State.HELD && cancellation == null;
+        return state == State.HELD && cancellation == null
+                && leaseDeadlineNanos - nanoTime.getAsLong() > DISPATCH_MARGIN_NANOS;
     }
 
     /** Claim one dispatch before invoking external connection code.
@@ -68,9 +83,16 @@ public final class AdmissionReservation {
         try {
             acquisition = CompletableFuture.supplyAsync(() -> {
                 try {
+                    // Measure from before the request so the full transport
+                    // round-trip is conservatively deducted from the lease.
+                    long sentAt = nanoTime.getAsLong();
                     var result = client.acquireAdmission(server, requestId);
                     synchronized (this) {
-                        token = result.orElse(null);
+                        var lease = result.orElse(null);
+                        token = lease == null ? null : lease.token();
+                        if (lease != null) {
+                            leaseDeadlineNanos = sentAt + TimeUnit.MILLISECONDS.toNanos(lease.remainingMillis());
+                        }
                         state = token == null ? State.DENIED : State.HELD;
                         return token != null;
                     }

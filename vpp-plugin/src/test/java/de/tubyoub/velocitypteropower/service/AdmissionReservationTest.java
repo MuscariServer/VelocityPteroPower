@@ -26,7 +26,7 @@ class AdmissionReservationTest {
     }
 
     private void acquireHeld() throws Exception {
-        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(token));
+        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(new PowerCoordinatorClient.Lease(token, 900_000)));
         var result = reservation.acquire();
         runTask();
         assertTrue(result.join());
@@ -35,7 +35,7 @@ class AdmissionReservationTest {
 
     @Test void successfulLifecycleIsAsynchronous() throws Exception {
         assertEquals(NEW, reservation.state());
-        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(token));
+        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(new PowerCoordinatorClient.Lease(token, 900_000)));
         var acquire = reservation.acquire();
         assertEquals(ACQUIRING, reservation.state());
         assertFalse(acquire.isDone());
@@ -65,7 +65,7 @@ class AdmissionReservationTest {
     }
 
     @Test void duplicateAcquireAndPrematureReleaseAreRejected() throws Exception {
-        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(token));
+        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(new PowerCoordinatorClient.Lease(token, 900_000)));
         var first = reservation.acquire();
         assertThrows(CompletionException.class, () -> reservation.acquire().join());
         assertThrows(CompletionException.class, () -> reservation.release().join());
@@ -136,7 +136,7 @@ class AdmissionReservationTest {
     }
 
     @Test void cancellationDuringAcquireReleasesLateTokenExactlyOnce() throws Exception {
-        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(token));
+        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(new PowerCoordinatorClient.Lease(token, 900_000)));
         when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
         reservation.acquire();
         var first = reservation.cancel();
@@ -197,7 +197,7 @@ class AdmissionReservationTest {
     }
 
     @Test void cancellingReturnedFuturesDoesNotSuppressCleanup() throws Exception {
-        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(token));
+        when(client.acquireAdmission(server, reservation.requestId())).thenReturn(Optional.of(new PowerCoordinatorClient.Lease(token, 900_000)));
         when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
         var acquire = reservation.acquire();
         assertTrue(acquire.cancel(false));
@@ -297,4 +297,39 @@ class AdmissionReservationTest {
         assertTrue(reservation.cancel().join());
         assertEquals(RELEASED, reservation.state());
     }
+
+    @Test void expiredOrNearlyExpiredLeaseCannotDispatch() throws Exception {
+        var now = new java.util.concurrent.atomic.AtomicLong(0);
+        var shortLease = new AdmissionReservation(client, tasks::add, server, now::get);
+        when(client.acquireAdmission(server, shortLease.requestId()))
+                .thenReturn(Optional.of(new PowerCoordinatorClient.Lease(token, 180_000)));
+        var result = shortLease.acquire();
+        runTask();
+        assertTrue(result.join());
+        assertTrue(shortLease.isUsable());
+        now.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(60));
+        assertFalse(shortLease.isUsable());
+        assertFalse(shortLease.claimDispatch());
+        now.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(180));
+        assertFalse(shortLease.claimDispatch());
+        when(client.releaseAdmission(server, shortLease.requestId(), token)).thenReturn(true);
+        var cleanup = shortLease.cancel();
+        runTask();
+        assertTrue(cleanup.join());
+    }
+
+    @Test void acquisitionTransportTimeIsDeductedFromLease() throws Exception {
+        var now = new java.util.concurrent.atomic.AtomicLong(0);
+        var delayed = new AdmissionReservation(client, tasks::add, server, now::get);
+        when(client.acquireAdmission(server, delayed.requestId())).thenAnswer(inv -> {
+            now.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(5));
+            return Optional.of(new PowerCoordinatorClient.Lease(token, 124_000));
+        });
+        var result = delayed.acquire();
+        runTask();
+        assertTrue(result.join());
+        assertFalse(delayed.isUsable());
+        assertFalse(delayed.claimDispatch());
+    }
+
 }

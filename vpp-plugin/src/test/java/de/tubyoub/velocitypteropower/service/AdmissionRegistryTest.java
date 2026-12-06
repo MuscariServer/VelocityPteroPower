@@ -37,7 +37,7 @@ class AdmissionRegistryTest {
     @Test void newAndHeldReservationsCannotBeForgotten() throws Exception {
         var entry = begin();
         assertFalse(registry.forgetTerminal(player, entry));
-        when(client.acquireAdmission(server, entry.reservation().requestId())).thenReturn(Optional.of(token));
+        when(client.acquireAdmission(server, entry.reservation().requestId())).thenReturn(Optional.of(new PowerCoordinatorClient.Lease(token, 900_000)));
         assertTrue(entry.reservation().acquire().join());
         assertFalse(registry.forgetTerminal(player, entry));
         assertEquals(1, registry.outstandingCount());
@@ -56,7 +56,7 @@ class AdmissionRegistryTest {
     @Test void confirmedReleaseAllowsCleanup() throws Exception {
         var entry = begin();
         var request = entry.reservation().requestId();
-        when(client.acquireAdmission(server, request)).thenReturn(Optional.of(token));
+        when(client.acquireAdmission(server, request)).thenReturn(Optional.of(new PowerCoordinatorClient.Lease(token, 900_000)));
         when(client.releaseAdmission(server, request, token)).thenReturn(true);
         assertTrue(entry.reservation().acquire().join());
         assertTrue(entry.reservation().release().join());
@@ -75,7 +75,7 @@ class AdmissionRegistryTest {
     @Test void ambiguousReleaseRemainsTracked() throws Exception {
         var entry = begin();
         var request = entry.reservation().requestId();
-        when(client.acquireAdmission(server, request)).thenReturn(Optional.of(token));
+        when(client.acquireAdmission(server, request)).thenReturn(Optional.of(new PowerCoordinatorClient.Lease(token, 900_000)));
         when(client.releaseAdmission(server, request, token)).thenReturn(false);
         assertTrue(entry.reservation().acquire().join());
         assertFalse(entry.reservation().release().join());

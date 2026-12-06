@@ -57,7 +57,9 @@ public final class PowerCoordinatorClient {
                 .build();
     }
 
-    public Optional<String> acquireAdmission(UUID server, UUID requestId)
+    public record Lease(String token, long remainingMillis) {}
+
+    public Optional<Lease> acquireAdmission(UUID server, UUID requestId)
             throws IOException, InterruptedException {
         JsonNode result = post("/v1/admission/acquire", Map.of(
                 "server_uuid", server.toString(), "request_id", requestId.toString()));
@@ -68,7 +70,13 @@ public final class PowerCoordinatorClient {
         if (token == null || !token.isTextual() || !token.asText().matches("[0-9a-f]{32}")) {
             throw new IOException("Invalid coordinator token");
         }
-        return Optional.of(token.asText());
+        JsonNode remaining = result.get("remaining_ms");
+        if (remaining == null || !remaining.isIntegralNumber()
+                || !remaining.canConvertToLong()
+                || remaining.longValue() < 0 || remaining.longValue() > 86_400_000L) {
+            throw new IOException("Invalid coordinator lease duration");
+        }
+        return Optional.of(new Lease(token.asText(), remaining.longValue()));
     }
 
     public boolean releaseAdmission(UUID server, UUID requestId, String token)

@@ -53,7 +53,7 @@ class AdmissionGateTest {
     }
 
     @Test void successfulAcquireReturnsExactHeldEntryAsynchronously() throws Exception {
-        when(client.acquireAdmission(eq(server), any(UUID.class))).thenReturn(Optional.of("a".repeat(32)));
+        when(client.acquireAdmission(eq(server), any(UUID.class))).thenReturn(Optional.of(new PowerCoordinatorClient.Lease("a".repeat(32), 900_000)));
         var future = gate.acquire(enabled(), player, owner, "survival");
         assertFalse(future.isDone());
         verifyNoInteractions(client);
@@ -104,7 +104,7 @@ class AdmissionGateTest {
     }
 
     private void stubHeld() throws Exception {
-        when(client.acquireAdmission(eq(server), any(UUID.class))).thenReturn(Optional.of("a".repeat(32)));
+        when(client.acquireAdmission(eq(server), any(UUID.class))).thenReturn(Optional.of(new PowerCoordinatorClient.Lease("a".repeat(32), 900_000)));
         when(client.releaseAdmission(eq(server), any(UUID.class), eq("a".repeat(32)))).thenReturn(true);
     }
 
