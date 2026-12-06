@@ -654,7 +654,7 @@ public class PlayerConnectionHandler {
    * chance to deny or reroute. A reservation is claimed only when the event is
    * still allowed to its exact original backend.
    */
-  @Subscribe(priority = Integer.MIN_VALUE)
+  @Subscribe(priority = Short.MIN_VALUE)
   public void onServerPreConnectAdmissionFinal(ServerPreConnectEvent event) {
     if (startupPowerSettings == null
         || startupPowerSettings.mode()
