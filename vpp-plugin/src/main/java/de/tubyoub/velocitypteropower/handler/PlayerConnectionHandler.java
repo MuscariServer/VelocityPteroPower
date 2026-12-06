@@ -1944,6 +1944,12 @@ public class PlayerConnectionHandler {
     var connected = player.getCurrentServer().orElse(null);
     if (connected != null) {
       String actual = connected.getServerInfo().getName();
+      CoordinatedDispatch tracked = coordinatedDispatches.get(player.getUniqueId());
+      if (tracked != null && tracked.owner() == player
+          && !tracked.target().equalsIgnoreCase(actual)) {
+        // A later listener redirected the final connection away from the reserved backend.
+        settleDefinitivelyFailedCoordinatedDispatch(player, tracked.target());
+      }
       confirmCoordinatedDispatch(player, actual);
       ConfigurationDispatch dispatch = configurationDispatches.get(player.getUniqueId());
       if (dispatch != null && dispatch.owner() == player
