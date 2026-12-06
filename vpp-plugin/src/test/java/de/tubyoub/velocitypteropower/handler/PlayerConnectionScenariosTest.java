@@ -325,6 +325,48 @@ class PlayerConnectionScenariosTest {
         verify(lifecycle, never()).countOnlineServersExcluding(anySet());
     }
 
+    // ---------------------------------------------------------------- physical NeoForge lobby fallback
+
+    @Test
+    void offlineTargetSwitchUsesConfiguredPhysicalLobbyWhenVirtualHoldingIsDisabled() {
+        when(config.isVirtualLimboEnabled()).thenReturn(false);
+        when(config.isSendToLimboOnStart()).thenReturn(true);
+        when(balancer.pickLimbo()).thenReturn(Optional.empty());
+        when(balancer.pickLobby()).thenReturn(Optional.of(lobby));
+
+        Player alice = player("Alice");
+        RegisteredServer source = registered("source");
+        ServerPreConnectEvent event = switchTo(alice, survival, source);
+
+        handler().onServerPreConnect(event);
+
+        assertThat(event.getResult().isAllowed()).isTrue();
+        assertThat(event.getResult().getServer()).contains(lobby);
+        assertThat(waiting.get("survival")).contains(alice.getUniqueId());
+        verify(api).powerServer("srv-survival", PowerSignal.START);
+        verify(balancer).pickLobby();
+        verify(alice, never()).disconnect(any());
+    }
+
+    @Test
+    void playerAlreadyOnPhysicalLobbyStaysThereWhileTargetStarts() {
+        when(config.isVirtualLimboEnabled()).thenReturn(false);
+        when(config.isSendToLimboOnStart()).thenReturn(true);
+        when(balancer.pickLimbo()).thenReturn(Optional.empty());
+        when(balancer.pickLobby()).thenReturn(Optional.of(lobby));
+        starting.add("survival");
+
+        Player alice = player("Alice");
+        ServerPreConnectEvent event = switchTo(alice, survival, lobby);
+
+        handler().onServerPreConnect(event);
+
+        assertThat(event.getResult().isAllowed()).isFalse();
+        assertThat(waiting.get("survival")).contains(alice.getUniqueId());
+        verify(api, never()).powerServer(anyString(), any());
+        verify(alice, never()).disconnect(any());
+    }
+
     // ---------------------------------------------------------------- forced host
 
     @Test

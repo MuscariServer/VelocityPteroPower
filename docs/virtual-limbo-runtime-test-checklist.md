@@ -1,6 +1,16 @@
 # Virtual Limbo runtime smoke-test checklist
 
-Status: **NOT EXECUTED**. Unit/contract CI and optional LimboAPI build are not a substitute for a real Velocity client session. Keep PR #1 draft until the matrix below is recorded.
+Status: **PARTIALLY EXECUTED**. C05-8C (NeoForge 1.21.1 modded client with LimboAPI 1.2.0) **FAIL**; the remaining matrix is not executed. Unit/contract CI and optional LimboAPI build are not a substitute for a real Velocity client session. Keep PR #1 draft until the remaining matrix is recorded.
+
+## Confirmed runtime limitation — C05-8C (2026-12-07)
+
+The isolated NeoForge 1.21.1 client was disconnected immediately after entering the VPP Virtual Waiting Limbo. The client displayed:
+
+> You are trying to connect to a server that is not running NeoForge, but you have mods that require it. A connection could not be established.
+
+The proxy log recorded the player connecting to, then disconnecting from, the VPP Virtual Waiting Limbo. Treat this tested NeoForge + LimboAPI 1.2.0 combination as **unsupported by the current virtual-waiting adapter**. This matches the handshake limitation described in [LOOHP/Limbo issue #90](https://github.com/LOOHP/Limbo/issues/90). No compatibility workaround has been verified.
+
+Do not enable Virtual Limbo for this NeoForge client path. Continue with the separate physical NeoForge lobby plan in [physical-neoforge-lobby-test-checklist.md](physical-neoforge-lobby-test-checklist.md). This result does not establish compatibility or incompatibility for every other client protocol or modpack.
 
 ## Safety and prerequisites
 
@@ -39,7 +49,7 @@ Record PASS/FAIL/BLOCKED, timestamps, player/session ID (non-secret), VPP logs, 
 | A05 | Another plugin denies or reroutes pre-connect | VPP does not override its denial or destination |
 | A06 | Initial login while target is already starting | No duplicate power request; no unbounded waiting |
 | V01 | Minecraft 1.20.1 compatible client and backend | PLAY-state virtual entry/transfer where supported |
-| V02 | Minecraft 1.21.1 compatible client and backend | CONFIGURATION-state initial entry and successful transfer |
+| V02 | NeoForge 1.21.1 modded client with LimboAPI 1.2.0 (C05-8C) | FAIL: client rejects the Virtual Waiting Limbo handshake; see confirmed limitation above |
 | V03 | Minecraft 26.3 compatible client and backend | CONFIGURATION-state initial entry and successful transfer where supported |
 | V04 | Incompatible client/backend or modpack handshake | Clear bounded failure; no protocol downgrade or retry storm |
 
