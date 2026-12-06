@@ -72,4 +72,16 @@ class CoordinatorStartupSettingsTest {
         assertEquals(PowerCoordinatorSettings.Mode.DISABLED, manager.getPowerCoordinatorSettings().mode());
         assertSame(snapshot, plugin.getStartupCoordinatorSettings());
     }
+    @Test void automaticShutdownOwnerIsFixedByStartupSnapshot() throws Exception {
+        var plugin = plugin();
+        assertTrue(plugin.isAutomaticShutdownDelegated());
+        capture(plugin, PowerCoordinatorSettings.disabled());
+        assertFalse(plugin.isAutomaticShutdownDelegated());
+        capture(plugin, PowerCoordinatorSettings.enabled("http://127.0.0.1:8766",
+                "s".repeat(32), java.util.Map.of("survival", "12345678-1234-1234-1234-123456789abc")));
+        assertTrue(plugin.isAutomaticShutdownDelegated());
+        capture(plugin, PowerCoordinatorSettings.invalid());
+        assertTrue(plugin.isAutomaticShutdownDelegated());
+    }
+
 }

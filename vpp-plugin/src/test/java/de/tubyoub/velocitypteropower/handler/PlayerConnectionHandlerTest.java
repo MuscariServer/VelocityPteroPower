@@ -1108,4 +1108,18 @@ class PlayerConnectionHandlerTest {
         confirmDispatch(target, player, "survival");
         verify(claim).finish();
     }
+    @Test
+    void delegatedShutdownDoesNotScheduleAbandonedColdStartStop() throws Exception {
+        when(plugin.isAutomaticShutdownDelegated()).thenReturn(true);
+        var method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "scheduleInitialIdleCheck", String.class, String.class);
+        method.setAccessible(true);
+        method.invoke(handler, "survival", "srv-1");
+        verify(proxy, org.mockito.Mockito.never()).getScheduler();
+        var panel = plugin.getApiClient();
+        verify(panel, org.mockito.Mockito.never()).powerServer(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(
+                        de.tubyoub.velocitypteropower.http.PowerSignal.STOP));
+    }
+
 }

@@ -191,4 +191,37 @@ class ServerLifecycleManagerTest {
 
         verify(apiClient, never()).powerServer("srv-1", PowerSignal.STOP);
     }
+    @Test
+    void delegatedShutdownDoesNotScheduleOrQueryPanel() {
+        when(plugin.isAutomaticShutdownDelegated()).thenReturn(true);
+        ServerLifecycleManager mgr = new ServerLifecycleManager(proxy, plugin);
+        assertThat(mgr.scheduleServerShutdown("survival", "srv-1", 30)).isNull();
+        mgr.checkAndScheduleShutdownIfNeeded("survival", new PteroServerInfo("srv-1", 30, 5, false));
+        mgr.scheduleIdleShutdownSweep();
+        assertThat(mgr.hasScheduledShutdown("survival")).isFalse();
+        verifyNoInteractions(apiClient, scheduler);
+    }
+
+    @Test
+    void delegatedShutdownSuppressesPreviouslyScheduledStopAndRetry() {
+        when(apiClient.isServerOnline("survival", "srv-1")).thenReturn(true);
+        when(apiClient.isServerEmpty("survival")).thenReturn(true);
+        List<Runnable> tasks = new ArrayList<>();
+        when(scheduler.buildTask(eq(plugin), any(Runnable.class))).thenAnswer(inv -> {
+            tasks.add(inv.getArgument(1));
+            return taskBuilder;
+        });
+        ServerLifecycleManager mgr = new ServerLifecycleManager(proxy, plugin);
+        mgr.scheduleServerShutdown("survival", "srv-1", 30);
+        mgr.scheduleServerShutdown("survival", "srv-1", 30);
+        tasks.get(0).run();
+        verify(apiClient).powerServer("srv-1", PowerSignal.STOP);
+        assertThat(tasks).hasSize(3);
+        when(plugin.isAutomaticShutdownDelegated()).thenReturn(true);
+        tasks.get(1).run();
+        tasks.get(2).run();
+        verify(apiClient, times(1)).powerServer("srv-1", PowerSignal.STOP);
+        assertThat(tasks).hasSize(3);
+    }
+
 }

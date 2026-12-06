@@ -180,4 +180,12 @@ class LobbyBalancerManagerTest {
         field.setAccessible(true);
         return field.get(balancer);
     }
+    @Test
+    void delegatedShutdownDoesNotScaleDownLobbies() throws Exception {
+        when(plugin.isAutomaticShutdownDelegated()).thenReturn(true);
+        LobbyBalancerManager balancer = new LobbyBalancerManager(plugin);
+        invoke(balancer, "scaleDownIfNeeded");
+        verify(apiClient, never()).powerServer(anyString(), eq(PowerSignal.STOP));
+    }
+
 }
