@@ -1480,6 +1480,7 @@ public class PlayerConnectionHandler {
     for (Map.Entry<String, Set<UUID>> entry : waitingPlayers.entrySet()) {
       if (!entry.getKey().equalsIgnoreCase(targetServerName)
           && entry.getValue().remove(playerId)) {
+        cancelPendingAdmission(player, entry.getKey(), "waiter changed target");
         clearStartingStateIfEmpty(entry.getKey());
       }
     }
@@ -1670,6 +1671,14 @@ public class PlayerConnectionHandler {
         pending.cancelled = true;
         pendingConnects.remove(playerId, pending);
       }
+      if (currentPlayer != null) {
+        cancelPendingAdmission(currentPlayer, targetServerName, "startup timeout");
+      } else {
+        PendingAdmission admission = pendingAdmissions.get(playerId);
+        if (admission != null && admission.target().equalsIgnoreCase(targetServerName)) {
+          cancelPendingAdmission(admission.owner(), targetServerName, "startup timeout");
+        }
+      }
       var coordinator = virtualLimbo;
       if (coordinator != null) {
         Player timedOutPlayer = proxyServer.getPlayer(playerId).orElse(null);
@@ -1855,6 +1864,10 @@ public class PlayerConnectionHandler {
       if (playerOpt.isEmpty()) {
         waiting.remove(playerId);
         pendingConnects.remove(playerId);
+        PendingAdmission admission = pendingAdmissions.get(playerId);
+        if (admission != null && admission.target().equalsIgnoreCase(targetServerName)) {
+          cancelPendingAdmission(admission.owner(), targetServerName, "waiter disconnected");
+        }
         continue;
       }
       Player player = playerOpt.get();
@@ -1869,6 +1882,7 @@ public class PlayerConnectionHandler {
             targetServerName);
         waiting.remove(playerId);
         pendingConnects.remove(playerId);
+        cancelPendingAdmission(player, targetServerName, "waiter left holding server");
         try {
           player.sendMessage(
               messagesManager.prefixed(
@@ -1890,6 +1904,7 @@ public class PlayerConnectionHandler {
             targetServerName);
         waiting.remove(playerId);
         pendingConnects.remove(playerId);
+        cancelPendingAdmission(player, targetServerName, "waiter moved to another server");
         player.sendMessage(
             messagesManager.prefixed(
                 MessageKey.CONNECT_QUEUE_CANCELLED, "server", targetServerName));
