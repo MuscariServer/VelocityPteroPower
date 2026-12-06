@@ -250,6 +250,18 @@ virtualLimbo:
   enabled: false
   initialLoginEnabled: false
 
+# Initial-login waiting mode, independent of virtualLimbo for CONFIGURATION.
+# INHERIT retains the existing virtualLimbo.initialLoginEnabled behavior.
+# LEGACY disables experimental initial waiting; VIRTUAL_LIMBO needs LimboAPI.
+# CONFIGURATION requires Minecraft 1.20.2+ and a compatible Velocity runtime.
+# Experimental; validated initially on Velocity 4.3.1 / NeoForge 1.21.1.
+# Server switches are unchanged. Restart after changing holding settings.
+initialHolding:
+  defaultMode: INHERIT
+  serverOverrides: {}
+  # serverOverrides:
+  #   modded: CONFIGURATION
+
 # Experimental MCAM power coordination settings.
 # Keep disabled until admission handling, reconciliation and deployment validation are complete.
 # Authentication is read from VPP_COORDINATOR_SECRET, not from this file.
