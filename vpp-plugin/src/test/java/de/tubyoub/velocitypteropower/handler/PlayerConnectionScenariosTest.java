@@ -973,7 +973,7 @@ class PlayerConnectionScenariosTest {
 
     private Player configurationPlayer(PlayerConnectionHandler h, String name) {
         Player p = player(name);
-        when(p.getProtocolVersion()).thenReturn(com.velocitypowered.api.network.ProtocolVersion.MINECRAFT_1_21_1);
+        when(p.getProtocolVersion()).thenReturn(com.velocitypowered.api.network.ProtocolVersion.MINECRAFT_1_20_2);
         when(p.getProtocolState()).thenReturn(com.velocitypowered.api.network.ProtocolState.CONFIGURATION);
         var login = mock(com.velocitypowered.api.event.connection.PostLoginEvent.class);
         when(login.getPlayer()).thenReturn(p);

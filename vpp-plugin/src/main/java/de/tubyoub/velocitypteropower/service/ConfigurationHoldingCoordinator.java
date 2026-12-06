@@ -38,6 +38,8 @@ public final class ConfigurationHoldingCoordinator {
         private ScheduledFuture<?> deadline;
         private boolean finished;
         private boolean cancellationQueued;
+        private final long startedNanos = System.nanoTime();
+        private int keepAlivesSent;
         private Session(ServerPreConnectEvent event, Continuation continuation,
                         BiConsumer<Session, Outcome> completion) {
             this.event = event;
@@ -131,6 +133,7 @@ public final class ConfigurationHoldingCoordinator {
         }
         try {
             send.run();
+            s.keepAlivesSent++;
         } catch (RuntimeException | LinkageError failure) {
             logger.warn("Configuration holding KeepAlive failed: {}", failure.toString());
             requestCancel(s, Component.text("Server waiting is unavailable. Please reconnect."));
@@ -205,8 +208,10 @@ public final class ConfigurationHoldingCoordinator {
                     s.event.setResult(ServerPreConnectEvent.ServerResult.denied());
                     if (reason != null && s.player.isActive()) s.player.disconnect(reason);
                 }
-                logger.info("Configuration holding {} for {} -> {} (active={}).",
-                        outcome, s.player.getUsername(), s.target, sessions.size());
+                logger.info("Configuration holding {} for {} -> {} (elapsed={}ms, keepAlives={}, active={}).",
+                        outcome, s.player.getUsername(), s.target,
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - s.startedNanos),
+                        s.keepAlivesSent, sessions.size());
             } finally {
                 s.continuation.resume();
             }
