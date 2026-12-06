@@ -21,6 +21,9 @@ import de.tubyoub.velocitypteropower.model.PteroServerInfo;
 import de.tubyoub.velocitypteropower.service.LimboReason;
 import de.tubyoub.velocitypteropower.service.AdmissionEventTask;
 import de.tubyoub.velocitypteropower.service.AdmissionGate;
+import de.tubyoub.velocitypteropower.service.ConfigurationHoldingCoordinator;
+import de.tubyoub.velocitypteropower.service.ConfigurationHoldingGateway;
+import de.tubyoub.velocitypteropower.manager.ConfigurationManager.InitialHoldingMode;
 import de.tubyoub.velocitypteropower.util.RateLimitTracker;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -88,6 +91,20 @@ public class PlayerConnectionHandler {
   /** Servers someone actually joined since their last cold start (idleStartShutdownTime must not fire). */
   private final Set<String> joinedSinceColdStart = ConcurrentHashMap.newKeySet();
   private final Map<UUID, String> autoConnectTargets = new ConcurrentHashMap<>();
+  private final ConfigurationHoldingCoordinator configurationHolding;
+  private record ConfigurationDispatch(Player owner, String target) {}
+  private final Map<UUID, ConfigurationDispatch> configurationDispatches = new ConcurrentHashMap<>();
+
+  private boolean hasConfigurationDispatch(String target) {
+    return configurationDispatches.values().stream().anyMatch(d ->
+        d.target().equalsIgnoreCase(target) && d.owner().isActive()
+            && proxyServer.getPlayer(d.owner().getUniqueId()).orElse(null) == d.owner());
+  }
+
+  public void shutdownConfigurationHolding() {
+    configurationHolding.shutdown();
+    configurationDispatches.clear();
+  }
 
   /**
    * A dispatch claim must survive disconnect until its backend outcome is known.
@@ -259,7 +276,8 @@ public class PlayerConnectionHandler {
     boolean coordinated = startupPowerSettings != null
         && startupPowerSettings.mode()
             == de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED;
-    if ((coordinated || configurationManager.isVirtualLimboInitialLoginEnabled())
+    if ((coordinated || configurationManager.isVirtualLimboInitialLoginEnabled()
+        || configurationManager.hasExplicitInitialHolding())
         && player.isActive()) {
       postLoginPlayers.put(player.getUniqueId(), player);
       if (!player.isActive()) {
@@ -272,6 +290,9 @@ public class PlayerConnectionHandler {
   public void onVirtualDisconnect(DisconnectEvent event) {
     Player player = event.getPlayer();
     forgetVirtualAdmission(player);
+    configurationHolding.disconnect(player);
+    configurationDispatches.computeIfPresent(player.getUniqueId(),
+        (id, dispatch) -> dispatch.owner() == player ? null : dispatch);
     cancelDisconnectedAdmission(player);
   }
 
@@ -308,7 +329,13 @@ public class PlayerConnectionHandler {
 
   /** Eligibility only; the caller must still complete all offline-target admission checks. */
   private boolean isInitialVirtualHoldingEligible(ServerPreConnectEvent event, Player player) {
-    if (!configurationManager.isVirtualLimboInitialLoginEnabled()
+    InitialHoldingMode mode = configurationManager.getInitialHoldingMode(
+        event.getOriginalServer().getServerInfo().getName());
+    boolean enabled = mode == InitialHoldingMode.VIRTUAL_LIMBO
+        ? configurationManager.isVirtualLimboEnabled()
+        : (mode == null || mode == InitialHoldingMode.INHERIT)
+            && configurationManager.isVirtualLimboInitialLoginEnabled();
+    if (!enabled
         || virtualLimbo == null
         || event.getPlayer() != player
         || !hasVirtualPostLoginAdmission(player)
@@ -348,6 +375,8 @@ public class PlayerConnectionHandler {
       de.tubyoub.velocitypteropower.service.AdmissionGate admissionGate,
       de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings startupPowerSettings) {
     this.proxyServer = proxyServer;
+    this.configurationHolding = new ConfigurationHoldingCoordinator(
+        proxyServer, ConfigurationHoldingGateway.velocity(), log);
     this.plugin = plugin;
     this.logger = plugin.getFilteredLogger();
     this.configurationManager = plugin.getConfigurationManager();
@@ -371,7 +400,8 @@ public class PlayerConnectionHandler {
     if (waiting != null && !waiting.isEmpty()) {
       return true;
     }
-    return activeStartupWatchers.contains(serverName) || settlingServers.contains(serverName);
+    return activeStartupWatchers.contains(serverName) || settlingServers.contains(serverName)
+        || hasConfigurationDispatch(serverName);
   }
 
   /** Idle-stop is unsafe while waiters, settle, watchers, or an in-flight start exist. */
@@ -392,6 +422,7 @@ public class PlayerConnectionHandler {
    * Called on player disconnect.
    */
   public void cancelPendingConnect(Player player) {
+    if (configurationHolding.disconnect(player)) return;
     UUID playerId = player.getUniqueId();
     Player registered = proxyServer.getPlayer(playerId).orElse(null);
     if (registered != null && registered != player) return;
@@ -415,6 +446,14 @@ public class PlayerConnectionHandler {
   }
 
   public void cancelPendingConnect(UUID playerId) {
+    Player current = proxyServer.getPlayer(playerId).orElse(null);
+    if (current != null) {
+      var session = configurationHolding.find(current);
+      if (session != null) {
+        configurationHolding.cancel(session, Component.text("Server waiting cancelled."));
+        return;
+      }
+    }
     var coordinator = virtualLimbo;
     if (coordinator != null) {
       coordinator.find(playerId).ifPresent(session -> {
@@ -489,14 +528,8 @@ public class PlayerConnectionHandler {
 
   @Subscribe(priority = 10)
   public EventTask onServerPreConnectEvent(ServerPreConnectEvent event) {
-    if (startupPowerSettings != null && startupPowerSettings.mode()
-        != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
-      // Keep the activation guard until reservation completion is wired.
-      onServerPreConnect(event);
-      return null;
-    }
-    onServerPreConnect(event);
-    return null;
+    // The synchronous admission path retains the power-coordination activation guard.
+    return onServerPreConnect(event);
   }
 
   /**
@@ -590,7 +623,7 @@ public class PlayerConnectionHandler {
   }
 
   // Retain the synchronous entry point for legacy callers and existing tests.
-  public void onServerPreConnect(ServerPreConnectEvent event) {
+  public EventTask onServerPreConnect(ServerPreConnectEvent event) {
     Player player = event.getPlayer();
     RegisteredServer targetServer = event.getOriginalServer();
     String serverName = targetServer.getServerInfo().getName();
@@ -600,15 +633,16 @@ public class PlayerConnectionHandler {
     if (startupPowerSettings != null && startupPowerSettings.mode()
         != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
       rejectConnection(event, player, Component.text("Power coordination is not ready for connections."));
-      return;
+      return null;
     }
 
     // Experimental initial waiting must respect an earlier listener's denial or reroute.
-    if (configurationManager.isVirtualLimboInitialLoginEnabled()
+    if ((configurationManager.isVirtualLimboInitialLoginEnabled()
+        || configurationManager.hasExplicitInitialHolding())
         && event.getPreviousServer() == null
         && (!event.getResult().isAllowed()
             || event.getResult().getServer().filter(targetServer::equals).isEmpty())) {
-      return;
+      return null;
     }
 
     // Public API: allow addons to intercept and reroute/cancel before any internal logic
@@ -627,12 +661,12 @@ public class PlayerConnectionHandler {
             if (handled) {
               if (ctx.isCancelled()) {
                 event.setResult(ServerPreConnectEvent.ServerResult.denied());
-                return;
+                return null;
               }
               String t = ctx.getTargetServer();
               if (t != null && !t.equalsIgnoreCase(serverName)) {
                 proxyServer.getServer(t).ifPresentOrElse(rs -> event.setResult(ServerPreConnectEvent.ServerResult.allowed(rs)), () -> event.setResult(ServerPreConnectEvent.ServerResult.denied()));
-                return;
+                return null;
               }
               // If handled but no override, continue with default/event flow
             }
@@ -645,24 +679,24 @@ public class PlayerConnectionHandler {
           api.getEventBus().post(evt);
           if (evt.isCancelled()) {
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
-            return;
+            return null;
           }
           String t = evt.getTargetServer();
           if (t != null && !t.equalsIgnoreCase(serverName)) {
             proxyServer.getServer(t).ifPresentOrElse(rs -> event.setResult(ServerPreConnectEvent.ServerResult.allowed(rs)), () -> event.setResult(ServerPreConnectEvent.ServerResult.denied()));
-            return;
+            return null;
           }
         } else {
           var evt = new PlayerPreServerSwitchEvent(player.getUniqueId(), player.getUsername(), prev, serverName, "UNKNOWN");
           api.getEventBus().post(evt);
           if (evt.isCancelled()) {
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
-            return;
+            return null;
           }
           String t = evt.getTargetServer();
           if (t != null && !t.equalsIgnoreCase(serverName)) {
             proxyServer.getServer(t).ifPresentOrElse(rs -> event.setResult(ServerPreConnectEvent.ServerResult.allowed(rs)), () -> event.setResult(ServerPreConnectEvent.ServerResult.denied()));
-            return;
+            return null;
           }
         }
       }
@@ -671,7 +705,7 @@ public class PlayerConnectionHandler {
     PteroServerInfo serverInfo = serverInfoMap.get(serverName);
     if (serverInfo == null) {
       handleUnmanagedServer(player, serverName);
-      return;
+      return null;
     }
 
     // Maintenance SPI — built-in and/or any external provider (kennytv, addons, …)
@@ -685,7 +719,7 @@ public class PlayerConnectionHandler {
             player.getUsername(),
             decision.sourceId());
         handleMaintenanceBlocked(event, player, serverName, decision.detail());
-        return;
+        return null;
       }
     }
 
@@ -694,13 +728,13 @@ public class PlayerConnectionHandler {
         event.setResult(ServerPreConnectEvent.ServerResult.denied());
         player.disconnect(
             messagesManager.prefixed(MessageKey.CONNECT_NOT_WHITELISTED));
-        return;
+        return null;
       }
       // Player is trying to switch to a whitelisted server they are not allowed on.
       // Inform and deny without starting the target server or sending them to limbo.
       player.sendMessage(messagesManager.prefixed(MessageKey.CONNECT_NOT_WHITELISTED));
       event.setResult(ServerPreConnectEvent.ServerResult.denied());
-      return;
+      return null;
     }
 
     String serverId = serverInfo.getServerId();
@@ -719,12 +753,12 @@ public class PlayerConnectionHandler {
           "Allowing VPP-initiated transfer for {} -> {}.",
           player.getUsername(),
           serverName);
-      return;
+      return null;
     }
 
     if (isPlayerOnCooldown(player, serverName) && event.getPreviousServer() != null) {
       event.setResult(ServerPreConnectEvent.ServerResult.denied());
-      return;
+      return null;
     }
 
     // Already starting / settling / queued — skip blocking online check on the event thread
@@ -735,7 +769,9 @@ public class PlayerConnectionHandler {
       alreadyManagingStart = startingServers.contains(serverName)
           || settlingServers.contains(serverName);
     }
-    boolean managedOrWaiting = alreadyManagingStart || hasActiveWaiters(serverName);
+    boolean managedOrWaiting = alreadyManagingStart || activeStartupWatchers.contains(serverName)
+        || settlingServers.contains(serverName)
+        || !waitingPlayers.getOrDefault(serverName, Set.of()).isEmpty();
     boolean isOnline = managedOrWaiting
         ? false
         : apiClient.isServerOnline(serverName, serverId);
@@ -749,7 +785,7 @@ public class PlayerConnectionHandler {
         && !passwordService.isAuthorized(player.getUniqueId(), serverName)) {
       rejectConnection(event, player, messagesManager.prefixed(
           MessageKey.CONNECT_PASSWORD_REQUIRED, "server", serverName));
-      return;
+      return null;
     }
 
     if (isOnline) {
@@ -761,7 +797,7 @@ public class PlayerConnectionHandler {
       if (alreadyOnTarget) {
         logger.debug("Player {} is already connected to {}. Suppressing transfer.", player.getUsername(), serverName);
         event.setResult(ServerPreConnectEvent.ServerResult.denied());
-        return;
+        return null;
       }
       synchronized (startingServers) {
         // The panel response may predate a newly claimed start.
@@ -769,16 +805,16 @@ public class PlayerConnectionHandler {
             && !java.util.Objects.equals(observedGeneration,
                 plugin.getStartingServerGenerations().get(serverName))) {
           event.setResult(ServerPreConnectEvent.ServerResult.denied());
-          return;
+          return null;
         }
         releaseObservedStartingState(serverName, observedGeneration);
         joinedSinceColdStart.add(serverName);
       }
       logger.debug("Server {} is online. Allowing connection for {}.", serverName, player.getUsername());
-      return;
+      return null;
     }
 
-    handleOfflineServerConnection(event, player, serverName, serverId, serverInfo);
+    return handleOfflineServerConnection(event, player, serverName, serverId, serverInfo);
   }
 
   private void handleUnmanagedServer(Player player, String serverName) {
@@ -890,18 +926,64 @@ public class PlayerConnectionHandler {
     return true;
   }
 
-  private void handleOfflineServerConnection(
+  private boolean wantsConfigurationHolding(ServerPreConnectEvent event, String target) {
+    return event.getPreviousServer() == null
+        && configurationManager.getInitialHoldingMode(target) == InitialHoldingMode.CONFIGURATION;
+  }
+
+  private boolean canConfigurationHold(ServerPreConnectEvent event, Player player) {
+    var version = player.getProtocolVersion();
+    return hasVirtualPostLoginAdmission(player)
+        && player.getCurrentServer().isEmpty()
+        && version != null && version.isSupported()
+        && version.compareTo(ProtocolVersion.MINECRAFT_1_20_2) >= 0
+        && player.getProtocolState() == ProtocolState.CONFIGURATION
+        && event.getResult().isAllowed()
+        && event.getResult().getServer().filter(event.getOriginalServer()::equals).isPresent();
+  }
+
+  private EventTask holdConfiguration(ServerPreConnectEvent event, Player player,
+      String target, PteroServerInfo info) {
+    // Allow the shared watcher's initial delay, polling and settle window;
+    // its normal timeout remains authoritative. This independent timer only
+    // bounds orphaned waits if the shared watcher cannot complete.
+    long timeout = Math.max(1L, configurationManager.resolveStartupTimeout(info))
+        + Math.max(0L, configurationManager.getStartupInitialCheckDelay())
+        + Math.max(0L, configurationManager.resolvePollInterval(info))
+        + Math.max(0L, info.getJoinDelay()) + 15L;
+    return configurationHolding.hold(event, timeout,
+        () -> scheduleDelayedConnect(player, target, info),
+        (session, outcome) -> {
+          Player current = proxyServer.getPlayer(player.getUniqueId()).orElse(null);
+          if (current != null && current != player) return;
+          if (outcome == ConfigurationHoldingCoordinator.Outcome.READY) {
+            configurationDispatches.put(player.getUniqueId(), new ConfigurationDispatch(player, target));
+            clearPendingConnectState(player.getUniqueId()); // persistent entry clears on actual join
+          } else if (outcome == ConfigurationHoldingCoordinator.Outcome.DISCONNECTED) {
+            clearPendingConnectState(player.getUniqueId()); // preserve reconnect TTL
+          } else {
+            removeWaitingPlayer(player.getUniqueId(), target);
+          }
+        });
+  }
+
+  private EventTask handleOfflineServerConnection(
       ServerPreConnectEvent event,
       Player player,
       String serverName,
       String serverId,
       PteroServerInfo serverInfo) {
+    boolean configuration = wantsConfigurationHolding(event, serverName);
+    if (configuration && !canConfigurationHold(event, player)) {
+      rejectConnection(event, player, Component.text("Configuration waiting requires a supported initial login."));
+      return null;
+    }
     if (startingServers.contains(serverName) && event.getPreviousServer() != null) {
       UUID initiator = startInitiators.get(serverName);
       MessageKey key = (initiator != null && initiator.equals(player.getUniqueId()))
           ? MessageKey.CONNECT_SERVER_STARTING_INITIATOR
           : MessageKey.CONNECT_SERVER_STARTING;
-      if (tryVirtualHolding(event, player, serverName, serverInfo)) return;
+      if (tryVirtualHolding(event, player, serverName, serverInfo)) return null;
       // If configured, route the player to limbo (or lobby fallback) instead of denying
       if (configurationManager.isSendToLimboOnStart()) {
         Optional<RegisteredServer> holdingOpt = findHoldingServer();
@@ -919,7 +1001,7 @@ public class PlayerConnectionHandler {
           }
           try { var lts = plugin.getLimboTrackerService(); if (lts != null) lts.record(player, holding, de.tubyoub.velocitypteropower.service.LimboReason.SERVER_START_WAIT, serverName); } catch(Exception ignored) {}
           scheduleDelayedConnect(player, serverName, serverInfo);
-          return;
+          return null;
         }
       }
       // Fallback: deny the switch and queue as before
@@ -931,7 +1013,7 @@ public class PlayerConnectionHandler {
           player.getUsername());
       // Queue this player for automatic connection when the server is online
       scheduleDelayedConnect(player, serverName, serverInfo);
-      return;
+      return null;
     }
 
     if (!rateLimitTracker.canMakeRequest()) {
@@ -941,7 +1023,7 @@ public class PlayerConnectionHandler {
           serverId,
           player.getUsername());
       rejectConnection(event, player, messagesManager.prefixed(MessageKey.CONNECT_ERROR_RATE_LIMITED));
-      return;
+      return null;
     }
 
     // Enforce maximum concurrent online servers (excluding exempt), unless bypassed
@@ -970,18 +1052,19 @@ public class PlayerConnectionHandler {
         int effectiveCap = Math.max(0, maxOnline - configurationManager.getMaxOnlineReservations());
         if (onlineCount >= effectiveCap && onlineCount != -1) {
           if (configurationManager.isQueueWhenMaxOnline()) {
+            if (configuration) return holdConfiguration(event, player, serverName, serverInfo);
             if (tryVirtualHolding(event, player, serverName, serverInfo,
-                MessageKey.CONNECT_CAPACITY_QUEUED)) return;
+                MessageKey.CONNECT_CAPACITY_QUEUED)) return null;
             player.sendMessage(
                 messagesManager.prefixed(
                     MessageKey.CONNECT_CAPACITY_QUEUED, "server", serverName));
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
             scheduleDelayedConnect(player, serverName, serverInfo);
-            return;
+            return null;
           }
           rejectConnection(event, player, messagesManager.prefixed(
               MessageKey.CONNECT_MAX_ONLINE_REACHED, "max", String.valueOf(maxOnline)));
-          return;
+          return null;
         }
       }
     }
@@ -1010,7 +1093,8 @@ public class PlayerConnectionHandler {
       scheduleInitialIdleCheck(serverName, serverId);
     }
 
-    if (tryVirtualHolding(event, player, serverName, serverInfo)) return;
+    if (configuration) return holdConfiguration(event, player, serverName, serverInfo);
+    if (tryVirtualHolding(event, player, serverName, serverInfo)) return null;
     boolean useLimbo = configurationManager.isSendToLimboOnStart();
     Optional<RegisteredServer> holdingOpt = useLimbo ? findHoldingServer() : Optional.empty();
 
@@ -1084,7 +1168,7 @@ public class PlayerConnectionHandler {
 
           event.setResult(ServerPreConnectEvent.ServerResult.allowed(holding));
           scheduleDelayedConnect(player, serverName, serverInfo);
-          return;
+          return null;
         }
 
         logger.info(
@@ -1098,6 +1182,7 @@ public class PlayerConnectionHandler {
       }
       event.setResult(ServerPreConnectEvent.ServerResult.denied());
     }
+    return null;
   }
 
   private Optional<RegisteredServer> findValidLimboServer() {
@@ -1206,9 +1291,11 @@ public class PlayerConnectionHandler {
       existingPending.cancelled = true;
       pendingConnects.remove(playerId, existingPending);
     }
-    waitingPlayers
-        .computeIfAbsent(targetServerName, k -> ConcurrentHashMap.newKeySet())
-        .add(playerId);
+    waitingPlayers.compute(targetServerName, (name, current) -> {
+      Set<UUID> queue = current == null ? ConcurrentHashMap.newKeySet() : current;
+      queue.add(playerId);
+      return queue;
+    });
     if (configurationManager.isPersistentQueueEnabled() && plugin.getPersistentQueueService() != null) {
       plugin.getPersistentQueueService().remember(playerId, targetServerName);
     }
@@ -1345,6 +1432,15 @@ public class PlayerConnectionHandler {
         waiting.size());
     long timeoutSec = configurationManager.resolveStartupTimeout(serverInfoMap.get(targetServerName));
     for (UUID playerId : new HashSet<>(waiting)) {
+      Player currentPlayer = proxyServer.getPlayer(playerId).orElse(null);
+      if (currentPlayer != null) {
+        var session = configurationHolding.find(currentPlayer);
+        if (session != null && session.target().equalsIgnoreCase(targetServerName)) {
+          configurationHolding.cancel(session, messagesManager.prefixed(MessageKey.CONNECT_START_TIMEOUT,
+              "server", targetServerName, "seconds", String.valueOf(timeoutSec)));
+          continue;
+        }
+      }
       proxyServer
           .getPlayer(playerId)
           .ifPresent(
@@ -1538,7 +1634,8 @@ public class PlayerConnectionHandler {
         continue;
       }
       Player player = playerOpt.get();
-      if (player.isActive() && hasVirtualWaiter(playerId, targetServerName)) {
+      if (player.isActive() && (hasVirtualWaiter(playerId, targetServerName)
+          || configurationHolding.isWaiting(player, targetServerName))) {
         continue;
       }
       if (!player.isActive() || player.getCurrentServer().isEmpty()) {
@@ -1622,7 +1719,17 @@ public class PlayerConnectionHandler {
     Player player = event.getPlayer();
     var connected = player.getCurrentServer().orElse(null);
     if (connected != null) {
-      confirmCoordinatedDispatch(player, connected.getServerInfo().getName());
+      String actual = connected.getServerInfo().getName();
+      confirmCoordinatedDispatch(player, actual);
+      ConfigurationDispatch dispatch = configurationDispatches.get(player.getUniqueId());
+      if (dispatch != null && dispatch.owner() == player
+          && configurationDispatches.remove(player.getUniqueId(), dispatch)) {
+        if (dispatch.target().equalsIgnoreCase(actual)) {
+          joinedSinceColdStart.add(actual);
+          removeWaitingPlayer(player.getUniqueId(), actual);
+          logger.info("Confirmed configuration holding transfer for {} to {}.", player.getUsername(), actual);
+        }
+      }
     }
     var coordinator = virtualLimbo;
     if (coordinator == null) return;
@@ -1655,6 +1762,29 @@ public class PlayerConnectionHandler {
       cancelPendingConnect(player);
       return;
     }
+
+    var configurationSession = configurationHolding.find(player);
+    if (configurationSession != null) {
+      if (!configurationSession.target().equalsIgnoreCase(serverName)) return;
+      var maintenance = plugin.getMaintenanceCoordinator();
+      var whitelist = plugin.getWhitelistManager();
+      if (configurationManager.getInitialHoldingMode(serverName) != InitialHoldingMode.CONFIGURATION
+          || proxyServer.getServer(serverName).isEmpty()
+          || !hasVirtualPostLoginAdmission(player)
+          || (maintenance != null && maintenance.isBlocked(player, serverName))
+          || (whitelist != null && !whitelist.isPlayerWhitelisted(serverName, player.getUsername()))) {
+        configurationHolding.cancel(configurationSession,
+            Component.text("Access to the requested server changed. Please reconnect."));
+      } else {
+        configurationHolding.ready(configurationSession);
+      }
+      return;
+    }
+    ConfigurationDispatch dispatch = configurationDispatches.get(player.getUniqueId());
+    if (dispatch != null && dispatch.owner() == player) return;
+    if (player.getProtocolState() == ProtocolState.CONFIGURATION
+        && player.getCurrentServer().isEmpty()
+        && configurationManager.getInitialHoldingMode(serverName) == InitialHoldingMode.CONFIGURATION) return;
 
     PendingConnect pending =
         pendingConnects.compute(
