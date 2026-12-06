@@ -652,11 +652,17 @@ public class PlayerConnectionHandler {
 
           // Restore the exact original target only after reservation succeeds.
           event.setResult(ServerPreConnectEvent.ServerResult.allowed(target));
-          EventTask downstream = onServerPreConnect(event, result);
-          if (downstream == null) {
-            continuation.resume();
-          } else {
-            downstream.execute(continuation);
+          try {
+            EventTask downstream = onServerPreConnect(event, result);
+            if (downstream == null) {
+              continuation.resume();
+            } else {
+              downstream.execute(continuation);
+            }
+          } catch (RuntimeException failure) {
+            event.setResult(ServerPreConnectEvent.ServerResult.denied());
+            pendingAdmissions.remove(player.getUniqueId(), pending);
+            throw failure;
           }
         });
   }
@@ -671,8 +677,13 @@ public class PlayerConnectionHandler {
   public void onServerPreConnectAdmissionFinal(ServerPreConnectEvent event) {
     if (startupPowerSettings == null
         || startupPowerSettings.mode()
+            == de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
+      return;
+    }
+    if (startupPowerSettings.mode()
             != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
         || admissionGate == null) {
+      event.setResult(ServerPreConnectEvent.ServerResult.denied());
       return;
     }
     Player player = event.getPlayer();
@@ -681,6 +692,8 @@ public class PlayerConnectionHandler {
     PendingAdmission pending = pendingAdmissions.get(playerId);
     if (pending == null || pending.owner() != player
         || !pending.target().equalsIgnoreCase(target)) {
+      // A later listener must not turn an unreserved denial into an allowed route.
+      event.setResult(ServerPreConnectEvent.ServerResult.denied());
       return;
     }
     if (!admissionGate.isCurrentReservation(playerId, player, pending.result())) {
@@ -720,6 +733,9 @@ public class PlayerConnectionHandler {
       return;
     }
 
+    // Only the original reserved backend may be reached in coordinated mode.
+    // In particular, do not permit an unreserved physical lobby or addon reroute.
+    event.setResult(ServerPreConnectEvent.ServerResult.denied());
     if (!isWaitingForTarget(player, target)) {
       cancelPendingAdmission(player, target, "connection denied or rerouted");
     }

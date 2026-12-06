@@ -1122,4 +1122,34 @@ class PlayerConnectionHandlerTest {
                         de.tubyoub.velocitypteropower.http.PowerSignal.STOP));
     }
 
+    @Test
+    void finalAdmissionRejectsRouteReenabledWithoutReservation() {
+        var gate = mock(AdmissionGate.class);
+        var target = coordinatedHandler(gate);
+        var player = session(UUID.randomUUID());
+        var server = mock(com.velocitypowered.api.proxy.server.RegisteredServer.class);
+        when(server.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
+                "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
+        var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
+        target.onServerPreConnectAdmissionFinal(event);
+        assertThat(event.getResult().isAllowed()).isFalse();
+        verifyNoInteractions(gate);
+    }
+
+    @Test
+    void finalAdmissionFailsClosedForInvalidSettingsButPreservesLegacyRoute() {
+        var gate = mock(AdmissionGate.class);
+        var player = session(UUID.randomUUID());
+        var server = mock(com.velocitypowered.api.proxy.server.RegisteredServer.class);
+        var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
+        var invalid = new PlayerConnectionHandler(proxy, plugin, gate, PowerCoordinatorSettings.invalid());
+        invalid.onServerPreConnectAdmissionFinal(event);
+        assertThat(event.getResult().isAllowed()).isFalse();
+        var legacy = new PlayerConnectionHandler(proxy, plugin, gate, PowerCoordinatorSettings.disabled());
+        event.setResult(com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult.allowed(server));
+        legacy.onServerPreConnectAdmissionFinal(event);
+        assertThat(event.getResult().isAllowed()).isTrue();
+        verifyNoInteractions(gate);
+    }
+
 }

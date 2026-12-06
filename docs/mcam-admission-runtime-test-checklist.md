@@ -10,6 +10,7 @@ There is no physical lobby in this design. Virtual Limbo must remain disabled fo
 
 - Use a dedicated test Velocity proxy and a dedicated Pterodactyl test backend.
 - Use the MCAM feature branch / Draft PR #3, not the production installation.
+- With coordination requested (including invalid startup settings), VPP delegates all built-in automatic shutdown paths to MCAM: normal idle stop, stop retries, abandoned cold start, lobby scale-down and proxy-exit stop. Legacy mode is unchanged. Explicit administrative stop/restart commands and external addons are outside this policy; do not invoke them during this test.
 - Keep MCAM's real shutdown implementation in DRY RUN. Do not send Pterodactyl `stop` signals during this test.
 - Do not use production server UUIDs, panel credentials, or production player data.
 - Ensure the test backend is not also used by another proxy or monitor.
@@ -80,6 +81,8 @@ The MCAM lease defaults to 900 seconds. Keep it longer than the maximum `startup
 | A08 | Disconnect while Configuration Holding | Reservation is released only after cancellation is confirmed |
 | A09 | Restart MCAM during an active reservation | Persisted reservation remains active after MCAM restarts |
 | A10 | Let startup timeout elapse | VPP cancels the player wait; no stale dispatch is treated as successful |
+| A11 | A later event listener re-enables a denied route or redirects to an unreserved backend | Final admission check denies the route; no unreserved backend connection |
+| A12 | VPP idle timer, abandoned startup timer, stop retry, lobby scale-down or proxy-exit stop triggers | No VPP automatic STOP in coordinated mode; MCAM remains DRY RUN |
 
 For A03, use a temporary low idle threshold only in the isolated environment. Restore the original value afterward. The test must observe a blocked shutdown decision, never a real stop signal.
 
