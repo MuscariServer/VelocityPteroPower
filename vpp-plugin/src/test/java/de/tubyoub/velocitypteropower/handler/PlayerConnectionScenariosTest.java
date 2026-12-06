@@ -1162,4 +1162,81 @@ class PlayerConnectionScenariosTest {
         verify(b).resume();
         assertThat(waiting).doesNotContainKey("survival");
     }
+
+    @Test
+    void powerCoordinatorReservationCoversOnlineBackendDispatchLifecycle() {
+        var gate = mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class);
+        var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(
+                de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED);
+        UUID backendUuid = UUID.randomUUID();
+        when(settings.serverUuid("survival")).thenReturn(Optional.of(backendUuid));
+
+        var entry = mock(de.tubyoub.velocitypteropower.service.AdmissionRegistry.Entry.class);
+        when(entry.server()).thenReturn(backendUuid);
+        var admission = new de.tubyoub.velocitypteropower.service.AdmissionGate.Result(
+                de.tubyoub.velocitypteropower.service.AdmissionGate.Decision.RESERVED, entry);
+        var player = player("CoordinatedAlice");
+        when(gate.acquire(settings, player.getUniqueId(), player, "survival"))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(admission));
+        when(gate.isCurrentReservation(player.getUniqueId(), player, admission)).thenReturn(true);
+        var dispatch = mock(de.tubyoub.velocitypteropower.service.AdmissionGate.Dispatch.class);
+        when(gate.claimDispatch(player.getUniqueId(), player, admission)).thenReturn(Optional.of(dispatch));
+        when(dispatch.finish()).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(true));
+
+        var postLogin = mock(com.velocitypowered.api.event.connection.PostLoginEvent.class);
+        when(postLogin.getPlayer()).thenReturn(player);
+        var handler = new PlayerConnectionHandler(proxy, plugin, gate, settings);
+        handler.onVirtualPostLogin(postLogin);
+
+        when(api.isServerOnline("survival", "srv-survival")).thenReturn(true);
+        var event = switchTo(player, survival, null);
+        var continuation = mock(com.velocitypowered.api.event.Continuation.class);
+        handler.onServerPreConnectEvent(event).execute(continuation);
+
+        verify(gate).acquire(settings, player.getUniqueId(), player, "survival");
+        verify(continuation).resume();
+        assertThat(event.getResult().isAllowed()).isTrue();
+        assertThat(event.getResult().getServer()).contains(survival);
+
+        handler.onServerPreConnectAdmissionFinal(event);
+        verify(gate).claimDispatch(player.getUniqueId(), player, admission);
+        verifyNoInteractions(dispatch);
+
+        var connection = mock(com.velocitypowered.api.proxy.ServerConnection.class);
+        when(connection.getServer()).thenReturn(survival);
+        when(player.getCurrentServer()).thenReturn(Optional.of(connection));
+        var postConnect = mock(com.velocitypowered.api.event.player.ServerPostConnectEvent.class);
+        when(postConnect.getPlayer()).thenReturn(player);
+        handler.onVirtualBackendConnected(postConnect);
+        verify(dispatch).finish();
+    }
+
+    @Test
+    void powerCoordinatorDenialPreventsBackendStartAndConnection() {
+        var gate = mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class);
+        var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(
+                de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED);
+        var player = player("DeniedAlice");
+        when(gate.acquire(settings, player.getUniqueId(), player, "survival"))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(
+                        new de.tubyoub.velocitypteropower.service.AdmissionGate.Result(
+                                de.tubyoub.velocitypteropower.service.AdmissionGate.Decision.DENIED, null)));
+        var postLogin = mock(com.velocitypowered.api.event.connection.PostLoginEvent.class);
+        when(postLogin.getPlayer()).thenReturn(player);
+        var handler = new PlayerConnectionHandler(proxy, plugin, gate, settings);
+        handler.onVirtualPostLogin(postLogin);
+
+        var event = switchTo(player, survival, null);
+        var continuation = mock(com.velocitypowered.api.event.Continuation.class);
+        handler.onServerPreConnectEvent(event).execute(continuation);
+
+        assertThat(event.getResult().isAllowed()).isFalse();
+        verify(player).disconnect(any(Component.class));
+        verify(api, never()).powerServer(anyString(), any());
+        verify(gate, never()).claimDispatch(any(), any(), any());
+        verify(continuation).resume();
+    }
+
 }
