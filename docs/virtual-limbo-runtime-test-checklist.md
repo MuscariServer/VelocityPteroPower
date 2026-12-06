@@ -10,7 +10,7 @@ The isolated NeoForge 1.21.1 client was disconnected immediately after entering 
 
 The proxy log recorded the player connecting to, then disconnecting from, the VPP Virtual Waiting Limbo. Treat this tested NeoForge + LimboAPI 1.2.0 combination as **unsupported by the current virtual-waiting adapter**. This matches the handshake limitation described in [LOOHP/Limbo issue #90](https://github.com/LOOHP/Limbo/issues/90). No compatibility workaround has been verified.
 
-Do not enable Virtual Limbo for this NeoForge client path. Continue with the separate physical NeoForge lobby plan in [physical-neoforge-lobby-test-checklist.md](physical-neoforge-lobby-test-checklist.md). This result does not establish compatibility or incompatibility for every other client protocol or modpack.
+Do not enable Virtual Limbo for this NeoForge client path. The intended waiting path is VPP Configuration Holding: keep the original client connection alive during startup, then resume the original backend connection. It requires no always-on physical lobby and no cross-version lobby routing. This result does not establish compatibility or incompatibility for every other client protocol or modpack.
 
 ## Safety and prerequisites
 
@@ -32,7 +32,7 @@ Record PASS/FAIL/BLOCKED, timestamps, player/session ID (non-secret), VPP logs, 
 | ID | Setup/action | Expected result |
 | --- | --- | --- |
 | B01 | Virtual limbo disabled; connect to online compatible backend | Existing login and backend routing unchanged |
-| B02 | Virtual limbo disabled; offline backend | Existing physical waiting/fallback behavior unchanged |
+| B02 | Virtual limbo disabled; offline NeoForge backend; Configuration Holding selected | Client remains connected during startup, then joins the original backend directly; no physical lobby or LimboAPI virtual world |
 | S01 | Authenticated player switches from online backend to offline target | One startup request; enters virtual waiting after admission |
 | S02 | Target becomes ready after S01 | Exactly one transfer attempt; matching backend post-connect confirms success |
 | S03 | Two admitted players select same offline target | One cold-start power request; independent waiting and transfer sessions |
