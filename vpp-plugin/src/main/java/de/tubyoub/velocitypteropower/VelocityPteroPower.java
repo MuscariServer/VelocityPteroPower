@@ -397,6 +397,11 @@ public class VelocityPteroPower {
         // No live admission events are wired yet. Stop accepting transport work.
         coordinatorWorker.close();
         try {
+            if (playerConnectionHandler != null) playerConnectionHandler.shutdownConfigurationHolding();
+        } catch (RuntimeException failure) {
+            filteredLogger.warn("Configuration holding shutdown failed: {}", failure.toString());
+        }
+        try {
             if (virtualLimboCoordinator != null) virtualLimboCoordinator.shutdown();
         } catch (RuntimeException failure) {
             filteredLogger.warn("Virtual holding shutdown failed: {}", failure.toString());
