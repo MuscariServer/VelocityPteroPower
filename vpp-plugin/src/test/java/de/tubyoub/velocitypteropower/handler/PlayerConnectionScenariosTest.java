@@ -971,6 +971,20 @@ class PlayerConnectionScenariosTest {
         return new PlayerConnectionHandler(proxy, plugin, null, config.getPowerCoordinatorSettings(), gateway);
     }
 
+
+    private PlayerConnectionHandler coordinatedConfigurationHandler(
+            de.tubyoub.velocitypteropower.service.AdmissionGate gate,
+            de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings settings) {
+        when(config.hasExplicitInitialHolding()).thenReturn(true);
+        when(config.getInitialHoldingMode("survival")).thenReturn(
+                ConfigurationManager.InitialHoldingMode.CONFIGURATION);
+        var gateway = mock(de.tubyoub.velocitypteropower.service.ConfigurationHoldingGateway.class);
+        var loop = mock(java.util.concurrent.ScheduledExecutorService.class);
+        when(gateway.open(any(Player.class))).thenReturn(
+                new de.tubyoub.velocitypteropower.service.ConfigurationHoldingGateway.Transport(loop, () -> {}));
+        return new PlayerConnectionHandler(proxy, plugin, gate, settings, gateway);
+    }
+
     private Player configurationPlayer(PlayerConnectionHandler h, String name) {
         Player p = player(name);
         when(p.getProtocolVersion()).thenReturn(com.velocitypowered.api.network.ProtocolVersion.MINECRAFT_1_20_2);
@@ -1239,6 +1253,60 @@ class PlayerConnectionScenariosTest {
         verify(api, never()).powerServer(anyString(), any());
         verify(gate, never()).claimDispatch(any(), any(), any());
         verify(continuation).resume();
+    }
+
+
+    @Test
+    void powerCoordinatorReservationSpansConfigurationHoldingAndBackendJoin() {
+        var gate = mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class);
+        var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(
+                de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED);
+        UUID backendUuid = UUID.randomUUID();
+        when(settings.serverUuid("survival")).thenReturn(Optional.of(backendUuid));
+        var entry = mock(de.tubyoub.velocitypteropower.service.AdmissionRegistry.Entry.class);
+        when(entry.server()).thenReturn(backendUuid);
+        var admission = new de.tubyoub.velocitypteropower.service.AdmissionGate.Result(
+                de.tubyoub.velocitypteropower.service.AdmissionGate.Decision.RESERVED, entry);
+        var dispatch = mock(de.tubyoub.velocitypteropower.service.AdmissionGate.Dispatch.class);
+        when(dispatch.finish()).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(true));
+        var h = coordinatedConfigurationHandler(gate, settings);
+        var p = configurationPlayer(h, "CoordinatedConfigAlice");
+        when(gate.acquire(settings, p.getUniqueId(), p, "survival"))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(admission));
+        when(gate.isCurrentReservation(p.getUniqueId(), p, admission)).thenReturn(true);
+        when(gate.claimDispatch(p.getUniqueId(), p, admission)).thenReturn(Optional.of(dispatch));
+
+        var event = switchTo(p, survival, null);
+        var continuation = mock(com.velocitypowered.api.event.Continuation.class);
+        h.onServerPreConnectEvent(event).execute(continuation);
+
+        verify(gate).acquire(settings, p.getUniqueId(), p, "survival");
+        verify(api, times(1)).powerServer("srv-survival", PowerSignal.START);
+        verifyNoInteractions(continuation);
+        assertThat(waiting.get("survival")).contains(p.getUniqueId());
+
+        when(api.isServerOnline("survival", "srv-survival")).thenReturn(true);
+        runWatcher(3);
+        verify(continuation).resume();
+        assertThat(event.getResult().isAllowed()).isTrue();
+        assertThat(event.getResult().getServer()).contains(survival);
+        assertThat(waiting).doesNotContainKey("survival");
+
+        h.onServerPreConnectAdmissionFinal(event);
+        verify(gate).claimDispatch(p.getUniqueId(), p, admission);
+        verifyNoInteractions(dispatch);
+
+        var connection = mock(com.velocitypowered.api.proxy.ServerConnection.class);
+        var backendInfo = survival.getServerInfo();
+        when(connection.getServer()).thenReturn(survival);
+        when(connection.getServerInfo()).thenReturn(backendInfo);
+        when(p.getCurrentServer()).thenReturn(Optional.of(connection));
+        var postConnect = mock(com.velocitypowered.api.event.player.ServerPostConnectEvent.class);
+        when(postConnect.getPlayer()).thenReturn(p);
+        h.onVirtualBackendConnected(postConnect);
+        verify(dispatch).finish();
+        assertThat(h.isSafeToIdleStop("survival")).isFalse();
     }
 
 }
