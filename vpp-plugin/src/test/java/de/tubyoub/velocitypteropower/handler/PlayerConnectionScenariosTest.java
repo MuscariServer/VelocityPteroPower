@@ -1204,8 +1204,9 @@ class PlayerConnectionScenariosTest {
         verifyNoInteractions(dispatch);
 
         var connection = mock(com.velocitypowered.api.proxy.ServerConnection.class);
+        var backendInfo = survival.getServerInfo();
         when(connection.getServer()).thenReturn(survival);
-        when(connection.getServerInfo()).thenReturn(survival.getServerInfo());
+        when(connection.getServerInfo()).thenReturn(backendInfo);
         when(player.getCurrentServer()).thenReturn(Optional.of(connection));
         var postConnect = mock(com.velocitypowered.api.event.player.ServerPostConnectEvent.class);
         when(postConnect.getPlayer()).thenReturn(player);
