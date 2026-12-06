@@ -195,6 +195,8 @@ public class PlayerConnectionHandler {
       tracked.claim().finish().whenComplete((released, failure) -> {
         if (failure != null || !Boolean.TRUE.equals(released)) {
           logger.warn("Unstarted admission dispatch release was not confirmed for {}", id);
+        } else {
+          forgetPendingAdmission(player, target);
         }
       });
     } catch (RuntimeException failure) {
@@ -222,6 +224,8 @@ public class PlayerConnectionHandler {
       tracked.claim().finish().whenComplete((released, failure) -> {
         if (failure != null || !Boolean.TRUE.equals(released)) {
           logger.warn("Failed backend dispatch release was not confirmed for {}", id);
+        } else {
+          forgetPendingAdmission(player, target);
         }
       });
     } catch (RuntimeException failure) {
@@ -266,6 +270,8 @@ public class PlayerConnectionHandler {
     tracked.claim().finish().whenComplete((released, failure) -> {
       if (failure != null || !Boolean.TRUE.equals(released)) {
         logger.warn("Confirmed backend join but admission release was not confirmed for {}", id);
+      } else {
+        forgetPendingAdmission(player, target);
       }
     });
   }
@@ -312,6 +318,11 @@ public class PlayerConnectionHandler {
       admissionGate.cancel(playerId, player).whenComplete((released, failure) -> {
         if (failure != null || !Boolean.TRUE.equals(released)) {
           logger.warn("Admission cleanup not confirmed for {}", playerId);
+        } else {
+          PendingAdmission pending = pendingAdmissions.get(playerId);
+          if (pending != null && pending.owner() == player) {
+            pendingAdmissions.remove(playerId, pending);
+          }
         }
       });
     } catch (RuntimeException failure) {
