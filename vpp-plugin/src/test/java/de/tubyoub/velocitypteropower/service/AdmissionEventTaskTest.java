@@ -1,6 +1,7 @@
 package de.tubyoub.velocitypteropower.service;
 
 import com.velocitypowered.api.event.Continuation;
+import com.velocitypowered.api.event.EventTask;
 import org.junit.jupiter.api.Test;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -70,6 +71,54 @@ class AdmissionEventTaskTest {
         AdmissionEventTask.acquire(gate, settings, player, owner, "survival", observed::add)
                 .execute(continuation);
         assertTrue(observed.isEmpty());
+        verify(continuation).resumeWithException(failure);
+        verifyNoMoreInteractions(continuation);
+    }
+
+
+    @Test void acquireAndContinueDelegatesTheSameContinuationToNestedTask() {
+        var result = new AdmissionGate.Result(AdmissionGate.Decision.RESERVED, null);
+        when(gate.acquire(settings, player, owner, "survival")).thenReturn(pending);
+        EventTask task = AdmissionEventTask.acquireAndContinue(
+                gate, settings, player, owner, "survival",
+                (actual, continuation) -> EventTask.withContinuation(nested -> {
+                    assertSame(continuation, nested);
+                    assertSame(result, actual);
+                    nested.resume();
+                }).execute(continuation));
+        task.execute(continuation);
+        verifyNoInteractions(continuation);
+        pending.complete(result);
+        verify(continuation).resume();
+        verifyNoMoreInteractions(continuation);
+    }
+
+    @Test void acquireAndContinuePropagatesAcquireFailure() {
+        var failure = new IllegalStateException("acquire failed");
+        when(gate.acquire(settings, player, owner, "survival")).thenReturn(pending);
+        var task = AdmissionEventTask.acquireAndContinue(
+                gate, settings, player, owner, "survival",
+                (result, continuation) -> fail("completion must not run"));
+        task.execute(continuation);
+        pending.completeExceptionally(failure);
+        verify(continuation).resumeWithException(failure);
+        verifyNoMoreInteractions(continuation);
+    }
+
+    @Test void acquireAndContinueCleansExactReservationWhenCompositionFails() {
+        var result = reservedResult();
+        var failure = new IllegalStateException("nested event failed");
+        var cleanup = new CompletableFuture<Boolean>();
+        when(gate.acquire(settings, player, owner, "survival")).thenReturn(pending);
+        when(gate.cancelAttempt(player, owner, result)).thenReturn(cleanup);
+        var task = AdmissionEventTask.acquireAndContinue(
+                gate, settings, player, owner, "survival",
+                (actual, continuation) -> { throw failure; });
+        task.execute(continuation);
+        pending.complete(result);
+        verify(gate).cancelAttempt(player, owner, result);
+        verifyNoInteractions(continuation);
+        cleanup.complete(true);
         verify(continuation).resumeWithException(failure);
         verifyNoMoreInteractions(continuation);
     }
