@@ -626,7 +626,19 @@ public class PlayerConnectionHandler {
                 result == null ? "missing result" : result.decision());
             rejectConnection(event, player,
                 Component.text("The server is temporarily unavailable. Please reconnect."));
-            continuation.resume();
+            if (result != null && result.entry() != null
+                && result.decision() != AdmissionGate.Decision.UNCERTAIN) {
+              admissionGate.cancelAttempt(player.getUniqueId(), player, result)
+                  .whenComplete((released, failure) -> {
+                    if (failure != null || !Boolean.TRUE.equals(released)) {
+                      logger.warn("Terminal admission cleanup not confirmed for {} -> {}",
+                          player.getUniqueId(), targetName);
+                    }
+                    continuation.resume();
+                  });
+            } else {
+              continuation.resume();
+            }
             return;
           }
           if (!hasVirtualPostLoginAdmission(player)
