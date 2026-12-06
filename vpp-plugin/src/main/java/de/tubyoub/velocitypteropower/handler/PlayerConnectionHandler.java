@@ -2,6 +2,7 @@ package de.tubyoub.velocitypteropower.handler;
 
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.EventTask;
+import com.velocitypowered.api.event.PostOrder;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.event.connection.PostLoginEvent;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
@@ -548,7 +549,7 @@ public class PlayerConnectionHandler {
     scheduleDelayedConnect(player, entry.targetServer, info);
   }
 
-  @Subscribe(priority = 10)
+  @Subscribe(priority = 10, order = PostOrder.CUSTOM)
   public EventTask onServerPreConnectEvent(ServerPreConnectEvent event) {
     if (startupPowerSettings == null
         || startupPowerSettings.mode()
@@ -654,7 +655,7 @@ public class PlayerConnectionHandler {
    * chance to deny or reroute. A reservation is claimed only when the event is
    * still allowed to its exact original backend.
    */
-  @Subscribe(priority = Short.MIN_VALUE)
+  @Subscribe(priority = Short.MIN_VALUE, order = PostOrder.CUSTOM)
   public void onServerPreConnectAdmissionFinal(ServerPreConnectEvent event) {
     if (startupPowerSettings == null
         || startupPowerSettings.mode()
