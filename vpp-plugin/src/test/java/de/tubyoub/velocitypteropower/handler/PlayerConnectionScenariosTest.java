@@ -1213,7 +1213,16 @@ class PlayerConnectionScenariosTest {
         assertThat(event.getResult().isAllowed()).isTrue();
         assertThat(event.getResult().getServer()).contains(survival);
 
-        handler.onServerPreConnectAdmissionFinal(event);
+        var pin = new java.util.concurrent.CompletableFuture<Boolean>();
+        when(gate.pinForDispatch(player.getUniqueId(), player, admission)).thenReturn(pin);
+        var finalContinuation = mock(com.velocitypowered.api.event.Continuation.class);
+        handler.onServerPreConnectAdmissionFinalEvent(event).execute(finalContinuation);
+        assertThat(event.getResult().isAllowed()).isFalse();
+        verifyNoInteractions(finalContinuation);
+        verify(gate, never()).claimDispatch(any(), any(), any());
+        pin.complete(true);
+        verify(finalContinuation).resume();
+        assertThat(event.getResult().isAllowed()).isTrue();
         verify(gate).claimDispatch(player.getUniqueId(), player, admission);
         verifyNoInteractions(dispatch);
 
@@ -1293,7 +1302,16 @@ class PlayerConnectionScenariosTest {
         assertThat(event.getResult().getServer()).contains(survival);
         assertThat(waiting).doesNotContainKey("survival");
 
-        h.onServerPreConnectAdmissionFinal(event);
+        var pin = new java.util.concurrent.CompletableFuture<Boolean>();
+        when(gate.pinForDispatch(p.getUniqueId(), p, admission)).thenReturn(pin);
+        var finalContinuation = mock(com.velocitypowered.api.event.Continuation.class);
+        h.onServerPreConnectAdmissionFinalEvent(event).execute(finalContinuation);
+        assertThat(event.getResult().isAllowed()).isFalse();
+        verifyNoInteractions(finalContinuation);
+        verify(gate, never()).claimDispatch(any(), any(), any());
+        pin.complete(true);
+        verify(finalContinuation).resume();
+        assertThat(event.getResult().isAllowed()).isTrue();
         verify(gate).claimDispatch(p.getUniqueId(), p, admission);
         verifyNoInteractions(dispatch);
 
@@ -1307,6 +1325,37 @@ class PlayerConnectionScenariosTest {
         h.onVirtualBackendConnected(postConnect);
         verify(dispatch).finish();
         assertThat(h.isSafeToIdleStop("survival")).isFalse();
+    }
+
+    @Test
+    void finalAdmissionPinFailureNeverAuthorizesBackend() {
+        var gate = mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class);
+        var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(
+                de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED);
+        var entry = mock(de.tubyoub.velocitypteropower.service.AdmissionRegistry.Entry.class);
+        var admission = new de.tubyoub.velocitypteropower.service.AdmissionGate.Result(
+                de.tubyoub.velocitypteropower.service.AdmissionGate.Decision.RESERVED, entry);
+        var h = coordinatedConfigurationHandler(gate, settings);
+        var p = configurationPlayer(h, "PinFailure");
+        when(gate.acquire(settings, p.getUniqueId(), p, "survival"))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(admission));
+        when(gate.isCurrentReservation(p.getUniqueId(), p, admission)).thenReturn(true);
+        when(gate.cancelAttempt(p.getUniqueId(), p, admission))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(true));
+        var pin = new java.util.concurrent.CompletableFuture<Boolean>();
+        when(gate.pinForDispatch(p.getUniqueId(), p, admission)).thenReturn(pin);
+        when(api.isServerOnline("survival", "srv-survival")).thenReturn(true);
+        var event = switchTo(p, survival, null);
+        h.onServerPreConnectEvent(event).execute(mock(com.velocitypowered.api.event.Continuation.class));
+        var continuation = mock(com.velocitypowered.api.event.Continuation.class);
+        h.onServerPreConnectAdmissionFinalEvent(event).execute(continuation);
+        assertThat(event.getResult().isAllowed()).isFalse();
+        pin.completeExceptionally(new java.io.IOException("lost response"));
+        assertThat(event.getResult().isAllowed()).isFalse();
+        verify(gate, never()).claimDispatch(any(), any(), any());
+        verify(gate).cancelAttempt(p.getUniqueId(), p, admission);
+        verify(continuation).resume();
     }
 
 }
