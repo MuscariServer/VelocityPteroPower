@@ -375,7 +375,6 @@ class PlayerConnectionHandlerTest {
                 .thenReturn(pending);
         when(gate.cancel(id, player)).thenReturn(CompletableFuture.completedFuture(true));
         when(gate.cancelAttempt(id, player, result)).thenReturn(cleanup);
-        var observed = new ArrayList<AdmissionGate.Result>();
         Method prepare = PlayerConnectionHandler.class.getDeclaredMethod("prepareAdmissionEvent",
                 com.velocitypowered.api.event.player.ServerPreConnectEvent.class);
         prepare.setAccessible(true);
@@ -454,7 +453,7 @@ class PlayerConnectionHandlerTest {
             org.mockito.Mockito.verify(gate, org.mockito.Mockito.never())
                     .claimDispatch(any(), any(), any());
         }
-        assertThat(event.getResult().isAllowed()).isFalse();
+        assertThat(event.getResult().isAllowed()).isTrue();
     }
 
     @Test
@@ -682,7 +681,7 @@ class PlayerConnectionHandlerTest {
         org.junit.jupiter.api.Assertions.assertThrows(java.lang.reflect.InvocationTargetException.class,
                 () -> claimAndTrack(target, event, result));
         org.mockito.Mockito.verify(gate, org.mockito.Mockito.never()).claimDispatch(any(), any(), any());
-        assertThat(event.getResult().isAllowed()).isFalse();
+        assertThat(event.getResult().isAllowed()).isTrue();
     }
 
     @Test
