@@ -54,6 +54,13 @@ public final class AdmissionReservation {
                 && leaseDeadlineNanos - nanoTime.getAsLong() > DISPATCH_MARGIN_NANOS;
     }
 
+    /** No connection can be authorized by this attempt again. Remote cleanup
+     * remains uncertain: the server-side lease must still expire normally.
+     */
+    synchronized boolean isAbandonableUncertain() {
+        return state == State.UNCERTAIN && !dispatchPending;
+    }
+
     /** Claim one dispatch before invoking external connection code.
      * Cleanup is deferred until the caller confirms that the dispatch has settled.
      */

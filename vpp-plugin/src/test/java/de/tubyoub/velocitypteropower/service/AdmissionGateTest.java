@@ -331,4 +331,39 @@ class AdmissionGateTest {
         assertEquals(AdmissionReservation.State.UNCERTAIN, first.join().entry().reservation().state());
         assertEquals(OUTSTANDING_ATTEMPT, gate.acquire(enabled(), player, owner, "survival").join().decision());
     }
+    @Test void reconnectRecoversUncertainAcquireWithoutReleasingRemoteLease() throws Exception {
+        var settings = enabled();
+        when(client.acquireAdmission(eq(server), any(UUID.class))).thenThrow(new IOException());
+        var old = gate.acquire(settings, player, owner, "survival");
+        tasks.remove().run();
+        assertEquals(UNCERTAIN, old.join().decision());
+        assertTrue(gate.recoverOnReconnect(player, owner).isEmpty());
+        var replacement = new Object();
+        assertSame(old.join().entry(), gate.recoverOnReconnect(player, replacement).orElseThrow());
+        assertEquals(0, registry.outstandingCount());
+        stubHeld();
+        var next = gate.acquire(settings, player, replacement, "survival");
+        tasks.remove().run();
+        assertEquals(RESERVED, next.join().decision());
+        assertNotEquals(old.join().entry().reservation().requestId(), next.join().entry().reservation().requestId());
+        assertFalse(gate.isCurrentReservation(player, owner, old.join()));
+        assertTrue(gate.cancel(player, owner).join());
+        verify(client, never()).releaseAdmission(any(), any(), any());
+        assertTrue(gate.isCurrentReservation(player, replacement, next.join()));
+    }
+
+    @Test void reconnectCannotDiscardLiveOrPendingDispatch() throws Exception {
+        stubHeld();
+        var future = gate.acquire(enabled(), player, owner, "survival");
+        assertTrue(gate.recoverOnReconnect(player, new Object()).isEmpty());
+        tasks.remove().run();
+        assertTrue(gate.recoverOnReconnect(player, new Object()).isEmpty());
+        gate.claimDispatch(player, owner, future.join()).orElseThrow();
+        var cleanup = gate.cancel(player, owner);
+        assertFalse(cleanup.isDone());
+        assertTrue(gate.recoverOnReconnect(player, new Object()).isEmpty());
+        assertEquals(1, registry.outstandingCount());
+        verify(client, never()).releaseAdmission(any(), any(), any());
+    }
+
 }

@@ -566,7 +566,18 @@ public class PlayerConnectionHandler {
 
     Player player = event.getPlayer();
     String target = event.getOriginalServer().getServerInfo().getName();
-    PendingAdmission existing = pendingAdmissions.get(player.getUniqueId());
+    UUID playerId = player.getUniqueId();
+    if (hasVirtualPostLoginAdmission(player)
+        && event.getResult().isAllowed()
+        && event.getResult().getServer().filter(event.getOriginalServer()::equals).isPresent()
+        && !coordinatedDispatches.containsKey(playerId)) {
+      admissionGate.recoverOnReconnect(playerId, player).ifPresent(old -> {
+        pendingAdmissions.computeIfPresent(playerId,
+            (id, pending) -> pending.result().entry() == old ? null : pending);
+        logger.info("Recovered unusable local admission for reconnecting player {}; remote lease unchanged.", playerId);
+      });
+    }
+    PendingAdmission existing = pendingAdmissions.get(playerId);
     if (existing != null) {
       if (existing.owner() == player && existing.target().equalsIgnoreCase(target)
           && admissionGate.isCurrentReservation(player.getUniqueId(), player, existing.result())) {

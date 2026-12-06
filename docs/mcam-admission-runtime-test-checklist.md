@@ -106,3 +106,9 @@ For A03, use a temporary low idle threshold only in the isolated environment. Re
 - No real STOP request is issued in this phase.
 
 **Release gate:** this checklist must pass in isolation before `powerCoordinator.enabled` is considered for production. Production deployment, PR merge, and real shutdown activation are out of scope.
+
+## Lease expiry and reconnect recovery
+
+MCAM returns the actual remaining lease as `remaining_ms`. VPP subtracts the full request round-trip conservatively, uses a monotonic local clock, and refuses new dispatch when 120 seconds or less remain. Keep MCAM's lease comfortably above the maximum VPP startup timeout plus the 120-second margin, initial check delay and transport overhead. The current default is 900 seconds; shorter TTL settings may intentionally refuse admission.
+
+A replacement authenticated connection may abandon a previous locally UNCERTAIN entry only if there is no pending dispatch. It obtains a new request ID and never sends a release for the old entry; MCAM retains any orphan lease until its natural expiry. A potentially in-flight dispatch is not abandoned. Test response loss, reconnect, expiry before dispatch, and a lost release response. The 120-second margin alone does not prove an already-dispatched connection has finished before remote lease expiry. Do not enable real STOP until in-flight expiry/restart safety and clock behavior have been validated.

@@ -62,6 +62,13 @@ public final class AdmissionGate {
         }).copy();
     }
 
+    /** Forget only a previous session's unusable, non-dispatching local entry.
+     * The remote lease is left untouched and may still block idle shutdown.
+     */
+    public java.util.Optional<AdmissionRegistry.Entry> recoverOnReconnect(UUID player, Object newOwner) {
+        return registry.abandonUncertainOnReconnect(player, newOwner);
+    }
+
     /** Cancel only the exact session's reservation; retain ambiguous cleanup. */
     public CompletableFuture<Boolean> cancel(UUID player, Object owner) {
         Objects.requireNonNull(player);

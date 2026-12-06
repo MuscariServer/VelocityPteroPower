@@ -47,6 +47,26 @@ public final class AdmissionRegistry {
         }
     }
 
+    /**
+     * Recover a new authenticated session from an old unusable attempt.
+     * Never release a remote lease or discard a potentially in-flight dispatch.
+     */
+    public Optional<Entry> abandonUncertainOnReconnect(UUID player, Object newOwner) {
+        Objects.requireNonNull(player);
+        Objects.requireNonNull(newOwner);
+        Entry old;
+        synchronized (this) {
+            old = entries.get(player);
+        }
+        if (old == null || old.owner() == newOwner
+                || !old.reservation().isAbandonableUncertain()) return Optional.empty();
+        synchronized (this) {
+            if (entries.get(player) != old) return Optional.empty();
+            entries.remove(player);
+            return Optional.of(old);
+        }
+    }
+
     public synchronized int outstandingCount() {
         return entries.size();
     }
