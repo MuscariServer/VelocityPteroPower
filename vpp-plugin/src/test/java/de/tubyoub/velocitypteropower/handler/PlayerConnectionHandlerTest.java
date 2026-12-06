@@ -377,10 +377,9 @@ class PlayerConnectionHandlerTest {
         when(gate.cancelAttempt(id, player, result)).thenReturn(cleanup);
         var observed = new ArrayList<AdmissionGate.Result>();
         Method prepare = PlayerConnectionHandler.class.getDeclaredMethod("prepareAdmissionEvent",
-                com.velocitypowered.api.event.player.ServerPreConnectEvent.class, java.util.function.Consumer.class);
+                com.velocitypowered.api.event.player.ServerPreConnectEvent.class);
         prepare.setAccessible(true);
-        var task = (com.velocitypowered.api.event.EventTask) prepare.invoke(target, event,
-                (java.util.function.Consumer<AdmissionGate.Result>) observed::add);
+        var task = (com.velocitypowered.api.event.EventTask) prepare.invoke(target, event);
         assertThat(task).isNotNull();
         assertThat(event.getResult().isAllowed()).isFalse();
         var continuation = mock(com.velocitypowered.api.event.Continuation.class);
@@ -397,7 +396,6 @@ class PlayerConnectionHandlerTest {
         if (disconnectBeforeAcquire) task.execute(continuation);
         pending.complete(result);
         verify(gate).cancelAttempt(id, player, result);
-        assertThat(observed).isEmpty();
         verifyNoInteractions(continuation);
         cleanup.complete(true);
         verify(continuation).resumeWithException(any(IllegalStateException.class));
@@ -436,7 +434,7 @@ class PlayerConnectionHandlerTest {
         when(server.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
                 "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
         var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
-        event.setResult(com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult.denied());
+        event.setResult(com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult.allowed(server));
         var entry = mock(de.tubyoub.velocitypteropower.service.AdmissionRegistry.Entry.class);
         when(entry.server()).thenReturn(matchingServer ? backend : UUID.randomUUID());
         var result = new AdmissionGate.Result(AdmissionGate.Decision.RESERVED, entry);
@@ -653,7 +651,7 @@ class PlayerConnectionHandlerTest {
         when(server.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
                 "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
         var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
-        event.setResult(com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult.denied());
+        event.setResult(com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult.allowed(server));
         var entry = mock(de.tubyoub.velocitypteropower.service.AdmissionRegistry.Entry.class);
         when(entry.server()).thenReturn(backend);
         var result = new AdmissionGate.Result(AdmissionGate.Decision.RESERVED, entry);
@@ -663,7 +661,7 @@ class PlayerConnectionHandlerTest {
         when(gate.claimDispatch(player.getUniqueId(), player, result)).thenReturn(Optional.of(claim));
         assertThat(claimAndTrack(target, event, result)).isSameAs(claim);
         verifyNoInteractions(claim);
-        assertThat(event.getResult().isAllowed()).isFalse();
+        assertThat(event.getResult().isAllowed()).isTrue();
     }
 
     @Test
@@ -679,7 +677,7 @@ class PlayerConnectionHandlerTest {
         when(server.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
                 "survival", new java.net.InetSocketAddress("127.0.0.1", 25565)));
         var event = new com.velocitypowered.api.event.player.ServerPreConnectEvent(player, server);
-        event.setResult(com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult.denied());
+        event.setResult(com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult.allowed(server));
         var result = new AdmissionGate.Result(AdmissionGate.Decision.DENIED, null);
         org.junit.jupiter.api.Assertions.assertThrows(java.lang.reflect.InvocationTargetException.class,
                 () -> claimAndTrack(target, event, result));
