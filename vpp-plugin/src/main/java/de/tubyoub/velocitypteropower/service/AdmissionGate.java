@@ -129,6 +129,11 @@ public final class AdmissionGate {
             this.entry = entry;
         }
 
+        /** True only for the reservation entry owned by this dispatch. */
+        public boolean matches(Result result) {
+            return result != null && result.entry() == entry;
+        }
+
         /** Invoke only after backend arrival is confirmed or the attempt cannot reach it. */
         public CompletableFuture<Boolean> finish() {
             entry.reservation().finishDispatch();

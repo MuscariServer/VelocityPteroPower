@@ -111,10 +111,12 @@ public class PlayerConnectionHandler {
    * A dispatch claim must survive disconnect until its backend outcome is known.
    * Never remove an old session's claim merely because the UUID reconnects.
    */
+  private enum DispatchState { UNSTARTED, STARTED, SETTLED }
+
   private record CoordinatedDispatch(Player owner, String target, AdmissionGate.Dispatch claim,
-      java.util.concurrent.atomic.AtomicBoolean startedOrSettled) {
+      java.util.concurrent.atomic.AtomicReference<DispatchState> state) {
     CoordinatedDispatch(Player owner, String target, AdmissionGate.Dispatch claim) {
-      this(owner, target, claim, new java.util.concurrent.atomic.AtomicBoolean());
+      this(owner, target, claim, new java.util.concurrent.atomic.AtomicReference<>(DispatchState.UNSTARTED));
     }
   }
 
@@ -140,7 +142,7 @@ public class PlayerConnectionHandler {
     CoordinatedDispatch tracked = coordinatedDispatches.get(player.getUniqueId());
     return tracked != null && tracked.owner() == player
         && tracked.target().equalsIgnoreCase(target)
-        && tracked.startedOrSettled().compareAndSet(false, true);
+        && tracked.state().compareAndSet(DispatchState.UNSTARTED, DispatchState.STARTED);
   }
 
   /**
@@ -190,14 +192,14 @@ public class PlayerConnectionHandler {
     CoordinatedDispatch tracked = coordinatedDispatches.get(id);
     if (tracked == null || tracked.owner() != player
         || !tracked.target().equalsIgnoreCase(target)) return false;
-    if (!tracked.startedOrSettled().compareAndSet(false, true)) return false;
+    if (!tracked.state().compareAndSet(DispatchState.UNSTARTED, DispatchState.SETTLED)) return false;
     if (!coordinatedDispatches.remove(id, tracked)) return false;
     try {
       tracked.claim().finish().whenComplete((released, failure) -> {
         if (failure != null || !Boolean.TRUE.equals(released)) {
           logger.warn("Unstarted admission dispatch release was not confirmed for {}", id);
         } else {
-          forgetPendingAdmission(player, target);
+          forgetPendingAdmission(player, target, tracked.claim());
         }
       });
     } catch (RuntimeException failure) {
@@ -219,14 +221,14 @@ public class PlayerConnectionHandler {
     CoordinatedDispatch tracked = coordinatedDispatches.get(id);
     if (tracked == null || tracked.owner() != player
         || !tracked.target().equalsIgnoreCase(target)
-        || !tracked.startedOrSettled().get()) return false;
+        || !tracked.state().compareAndSet(DispatchState.STARTED, DispatchState.SETTLED)) return false;
     if (!coordinatedDispatches.remove(id, tracked)) return false;
     try {
       tracked.claim().finish().whenComplete((released, failure) -> {
         if (failure != null || !Boolean.TRUE.equals(released)) {
           logger.warn("Failed backend dispatch release was not confirmed for {}", id);
         } else {
-          forgetPendingAdmission(player, target);
+          forgetPendingAdmission(player, target, tracked.claim());
         }
       });
     } catch (RuntimeException failure) {
@@ -247,7 +249,7 @@ public class PlayerConnectionHandler {
     CoordinatedDispatch tracked = coordinatedDispatches.get(player.getUniqueId());
     if (tracked == null || tracked.owner() != player
         || !tracked.target().equalsIgnoreCase(target)
-        || !tracked.startedOrSettled().get()) return false;
+        || tracked.state().get() != DispatchState.STARTED) return false;
     if (failure != null || result == null) {
       logger.debug("Coordinated connection outcome remains uncertain for {}", player.getUniqueId());
       return true;
@@ -266,13 +268,14 @@ public class PlayerConnectionHandler {
     UUID id = player.getUniqueId();
     CoordinatedDispatch tracked = coordinatedDispatches.get(id);
     if (tracked == null || tracked.owner() != player || !tracked.target().equalsIgnoreCase(target)
-        || proxyServer.getPlayer(id).orElse(null) != player) return;
+        || proxyServer.getPlayer(id).orElse(null) != player
+        || !tracked.state().compareAndSet(DispatchState.STARTED, DispatchState.SETTLED)) return;
     if (!coordinatedDispatches.remove(id, tracked)) return;
     tracked.claim().finish().whenComplete((released, failure) -> {
       if (failure != null || !Boolean.TRUE.equals(released)) {
         logger.warn("Confirmed backend join but admission release was not confirmed for {}", id);
       } else {
-        forgetPendingAdmission(player, target);
+        forgetPendingAdmission(player, target, tracked.claim());
       }
     });
   }
@@ -316,14 +319,15 @@ public class PlayerConnectionHandler {
     try {
       // Exact connection identity protects a replacement session. A claimed
       // dispatch remains reserved until its own completion is confirmed.
-      admissionGate.cancel(playerId, player).whenComplete((released, failure) -> {
+      PendingAdmission pending = pendingAdmissions.get(playerId);
+      var cancellation = pending != null && pending.owner() == player
+          ? admissionGate.cancelAttempt(playerId, player, pending.result())
+          : admissionGate.cancel(playerId, player);
+      cancellation.whenComplete((released, failure) -> {
         if (failure != null || !Boolean.TRUE.equals(released)) {
           logger.warn("Admission cleanup not confirmed for {}", playerId);
-        } else {
-          PendingAdmission pending = pendingAdmissions.get(playerId);
-          if (pending != null && pending.owner() == player) {
-            pendingAdmissions.remove(playerId, pending);
-          }
+        } else if (pending != null && pending.owner() == player) {
+          pendingAdmissions.remove(playerId, pending);
         }
       });
     } catch (RuntimeException failure) {
@@ -586,7 +590,7 @@ public class PlayerConnectionHandler {
           PendingConnect active = pendingConnects.get(player.getUniqueId());
           boolean retry = dispatch.owner() == player
               && dispatch.target().equalsIgnoreCase(target)
-              && dispatch.startedOrSettled().get()
+              && dispatch.state().get() == DispatchState.STARTED
               && active != null && active.owner == player && !active.cancelled
               && active.transferRequested && active.serverName.equalsIgnoreCase(target);
           if (!retry) {
@@ -776,7 +780,7 @@ public class PlayerConnectionHandler {
         PendingConnect active = pendingConnects.get(playerId);
         boolean retry = existing.owner() == player
             && existing.target().equalsIgnoreCase(target)
-            && existing.startedOrSettled().get()
+            && existing.state().get() == DispatchState.STARTED
             && active != null && active.owner == player && !active.cancelled
             && active.transferRequested && active.serverName.equalsIgnoreCase(target);
         if (!retry) {
@@ -835,12 +839,13 @@ public class PlayerConnectionHandler {
     });
   }
 
-  private void forgetPendingAdmission(Player player, String target) {
-    if (player == null || target == null) return;
+  private void forgetPendingAdmission(Player player, String target, AdmissionGate.Dispatch claim) {
+    if (player == null || target == null || claim == null) return;
     UUID playerId = player.getUniqueId();
     PendingAdmission pending = pendingAdmissions.get(playerId);
     if (pending != null && pending.owner() == player
-        && pending.target().equalsIgnoreCase(target)) {
+        && pending.target().equalsIgnoreCase(target)
+        && claim.matches(pending.result())) {
       pendingAdmissions.remove(playerId, pending);
     }
   }
@@ -2057,8 +2062,10 @@ public class PlayerConnectionHandler {
       CoordinatedDispatch tracked = coordinatedDispatches.get(player.getUniqueId());
       if (tracked != null && tracked.owner() == player
           && !tracked.target().equalsIgnoreCase(actual)) {
-        // A later listener redirected the final connection away from the reserved backend.
-        settleDefinitivelyFailedCoordinatedDispatch(player, tracked.target());
+        // An unrelated post-connect event cannot prove the reserved backend
+        // attempt has terminated. Keep its durable pin until exact proof.
+        logger.warn("Unrelated backend join for {} -> {}; retaining admission for {}",
+            player.getUniqueId(), actual, tracked.target());
       }
       confirmCoordinatedDispatch(player, actual);
       ConfigurationDispatch dispatch = configurationDispatches.get(player.getUniqueId());
@@ -2267,11 +2274,11 @@ public class PlayerConnectionHandler {
         .map(cs -> cs.getServer().equals(targetServer))
         .orElse(false)) {
       logger.debug("Player {} is already connected to {}. No action needed.", player.getUsername(), serverName);
-      if (coordinatedDispatches.containsKey(player.getUniqueId())) {
-        confirmCoordinatedDispatch(player, serverName);
-      } else {
+      if (!coordinatedDispatches.containsKey(player.getUniqueId())) {
         cancelPendingAdmission(player, serverName, "already connected to target");
       }
+      // Already being on a backend is not proof that a tracked connection
+      // attempt has arrived. Only its post-connect notification can settle it.
       pendingConnects.remove(player.getUniqueId());
       removeWaitingPlayer(player.getUniqueId(), serverName);
       return;

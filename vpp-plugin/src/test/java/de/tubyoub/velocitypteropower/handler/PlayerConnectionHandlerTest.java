@@ -509,9 +509,50 @@ class PlayerConnectionHandlerTest {
         var claim = mock(AdmissionGate.Dispatch.class);
         when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
         assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
         assertThat(trackDispatch(target, player, "survival", claim)).isFalse();
         confirmDispatch(target, player, "survival");
         confirmDispatch(target, player, "survival");
+        verify(claim).finish();
+    }
+
+    @Test
+    void matchingPostConnectCannotReleaseUnstartedDispatch() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        confirmDispatch(target, player, "survival");
+        verifyNoInteractions(claim);
+        assertThat(markStarted(target, player, "survival")).isTrue();
+        confirmDispatch(target, player, "survival");
+        verify(claim).finish();
+    }
+
+    @Test
+    void unrelatedPostConnectEventRetainsStartedDispatch() throws Exception {
+        var target = coordinatedHandler();
+        var player = session(UUID.randomUUID());
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(player));
+        postLogin(target, player);
+        var claim = mock(AdmissionGate.Dispatch.class);
+        when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
+        assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
+        var connected = mock(com.velocitypowered.api.proxy.ServerConnection.class);
+        when(connected.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
+                "lobby", new java.net.InetSocketAddress("127.0.0.1", 25565)));
+        when(player.getCurrentServer()).thenReturn(Optional.of(connected));
+        var event = mock(com.velocitypowered.api.event.player.ServerPostConnectEvent.class);
+        when(event.getPlayer()).thenReturn(player);
+        target.onVirtualBackendConnected(event);
+        verifyNoInteractions(claim);
+        when(connected.getServerInfo()).thenReturn(new com.velocitypowered.api.proxy.server.ServerInfo(
+                "survival", new java.net.InetSocketAddress("127.0.0.1", 25566)));
+        target.onVirtualBackendConnected(event);
         verify(claim).finish();
     }
 
@@ -524,6 +565,7 @@ class PlayerConnectionHandlerTest {
         var claim = mock(AdmissionGate.Dispatch.class);
         when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
         assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
         confirmDispatch(target, player, "lobby");
         verifyNoInteractions(claim);
         confirmDispatch(target, player, "survival");
@@ -541,6 +583,7 @@ class PlayerConnectionHandlerTest {
         var claim = mock(AdmissionGate.Dispatch.class);
         when(claim.finish()).thenReturn(CompletableFuture.completedFuture(true));
         assertThat(trackDispatch(target, old, "survival", claim)).isTrue();
+        assertThat(markStarted(target, old, "survival")).isTrue();
         when(proxy.getPlayer(id)).thenReturn(Optional.of(replacement));
         postLogin(target, replacement);
         confirmDispatch(target, old, "survival");
@@ -558,6 +601,7 @@ class PlayerConnectionHandlerTest {
         var claim = mock(AdmissionGate.Dispatch.class);
         when(claim.finish()).thenReturn(CompletableFuture.completedFuture(false));
         assertThat(trackDispatch(target, player, "survival", claim)).isTrue();
+        assertThat(markStarted(target, player, "survival")).isTrue();
         confirmDispatch(target, player, "survival");
         confirmDispatch(target, player, "survival");
         verify(claim).finish();
