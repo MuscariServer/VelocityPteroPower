@@ -29,3 +29,36 @@ jobs:
           name: surefire-reports
           path: "**/target/surefire-reports/"
           if-no-files-found: ignore
+
+      - name: Prepare isolated scaling test package
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/scaling-isolated-routing'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          shopt -s nullglob
+          jars=(vpp-plugin/target/velocitypteropower-*-shaded.jar)
+          test "${#jars[@]}" -eq 1
+          test -s "${jars[0]}"
+          jar tf "${jars[0]}" > "${RUNNER_TEMP}/scaling-jar-entries.txt"
+          grep -Fxq 'velocity-plugin.json' "${RUNNER_TEMP}/scaling-jar-entries.txt"
+          grep -Fxq 'de/tubyoub/velocitypteropower/scaling/AssignmentClient.class' "${RUNNER_TEMP}/scaling-jar-entries.txt"
+          grep -Fxq 'de/tubyoub/velocitypteropower/handler/PrototypeWorldGate.class' "${RUNNER_TEMP}/scaling-jar-entries.txt"
+          dir="${RUNNER_TEMP}/scaling-isolated-package"
+          mkdir "$dir"
+          cp "${jars[0]}" "$dir/vpp-isolated.jar"
+          (
+            cd "$dir"
+            sha256sum vpp-isolated.jar > SHA256SUMS
+            printf 'source_commit=%s\nworkflow_run_id=%s\nworkflow_run_attempt=%s\njava_major=25\nscope=isolated_test_only\n' \
+              "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > BUILD-INFO.txt
+          )
+
+      - name: Upload isolated scaling test package
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/scaling-isolated-routing'
+        uses: actions/upload-artifact@v4
+        with:
+          name: scaling-isolated-vpp-${{ github.sha }}
+          path: ${{ runner.temp }}/scaling-isolated-package/
+          if-no-files-found: error
+          retention-days: 7
