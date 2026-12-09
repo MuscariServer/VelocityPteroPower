@@ -210,4 +210,120 @@ class ConfigurationManagerTest {
         // The bundled placeholder server id is ignored
         assertThat(manager.getServerInfoMap()).doesNotContainKey("example");
     }
+
+    /** Mirror the Scaling first-smoke policy; synthetic credentials only. */
+    @Test
+    void isolatedJsonYamlDisablesAutonomousOperations() throws Exception {
+        write("""
+                {
+                  "fileversion": 17,
+                  "checkUpdate": false,
+                  "serverStatusCheckMethod": "HYBRID",
+                  "pingTimeout": 1500,
+                  "shutdownRetries": 0,
+                  "idleStartShutdownTime": -1,
+                  "idleShutdownCheckInterval": 0,
+                  "startupTimeoutSeconds": 60,
+                  "startupTimeoutPolicy": "CANCEL",
+                  "softRequeueMaxAttempts": 0,
+                  "persistentQueueEnabled": false,
+                  "panelWebSocketEnabled": false,
+                  "maxOnlineServers": 2,
+                  "maxOnlineAllowBypass": false,
+                  "maxOnlineReservations": 0,
+                  "maxOnlineExempt": [],
+                  "queueWhenMaxOnline": false,
+                  "whitelistAllowBypass": false,
+                  "alwaysOnline": [],
+                  "stopIdleIgnore": [
+                    "alpha",
+                    "beta"
+                  ],
+                  "resourcePrefetchEnabled": false,
+                  "lifecycle": {
+                    "shutdownOnProxyExit": []
+                  },
+                  "lobbyBalancer": {
+                    "enableBuiltin": false,
+                    "lobbies": [],
+                    "limbos": [],
+                    "minOnline": 0,
+                    "autoScaleEnabled": false,
+                    "scaleDownEnabled": false,
+                    "sendToLimboOnStart": false,
+                    "forcedHostOfflineBehavior": "DISCONNECT"
+                  },
+                  "pterodactyl": {
+                    "url": "http://127.0.0.1:18881/",
+                    "apiKey": "ptlc_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  },
+                  "servers": {
+                    "alpha": {
+                      "id": "12345678",
+                      "timeout": -1,
+                      "startupJoinDelay": 0,
+                      "whitelist": false
+                    },
+                    "beta": {
+                      "id": "87654321",
+                      "timeout": -1,
+                      "startupJoinDelay": 0,
+                      "whitelist": false
+                    }
+                  },
+                  "addons": {
+                    "catalogUrl": "http://127.0.0.1:18881/catalog/addons.json",
+                    "extraCatalogUrls": [],
+                    "extraEntries": [],
+                    "autoLoadOnStartup": false
+                  }
+                }
+                """);
+        manager.loadConfig();
+        assertThat(manager.getPterodactylUrl()).isEqualTo("http://127.0.0.1:18881/");
+        assertThat(manager.getPterodactylApiKey()).isEqualTo("ptlc_" + "b".repeat(64));
+        assertThat(manager.getServerInfoMap()).containsOnlyKeys("alpha", "beta");
+        assertThat(manager.getServerInfoMap().get("alpha").getServerId()).isEqualTo("12345678");
+        assertThat(manager.getServerInfoMap().get("beta").getServerId()).isEqualTo("87654321");
+        for (PteroServerInfo info : manager.getServerInfoMap().values()) {
+            assertThat(info.getTimeout()).isEqualTo(-1);
+            assertThat(info.getJoinDelay()).isZero();
+            assertThat(info.isWhitelistEnabled()).isFalse();
+            assertThat(info.getLinkedServers()).isEmpty();
+        }
+        assertThat(manager.getServerGroups()).isEmpty();
+        assertThat(manager.getServerCheckMethod()).isEqualTo(ServerCheckMethod.HYBRID);
+        assertThat(manager.getPingTimeout()).isEqualTo(1500);
+        assertThat(manager.getShutdownRetries()).isZero();
+        assertThat(manager.getIdleStartShutdownTime()).isEqualTo(-1);
+        assertThat(manager.getIdleShutdownCheckInterval()).isZero();
+        assertThat(manager.getSoftRequeueMaxAttempts()).isZero();
+        assertThat(manager.getStartupTimeoutSeconds()).isEqualTo(60);
+        assertThat(manager.getStartupTimeoutPolicy()).isEqualTo(ConfigurationManager.StartupTimeoutPolicy.CANCEL);
+        assertThat(manager.isCheckUpdate()).isFalse();
+        assertThat(manager.isResourcePrefetchEnabled()).isFalse();
+        assertThat(manager.isPersistentQueueEnabled()).isFalse();
+        assertThat(manager.isPanelWebSocketEnabled()).isFalse();
+        assertThat(manager.getMaxOnlineServers()).isEqualTo(2);
+        assertThat(manager.isMaxOnlineAllowBypass()).isFalse();
+        assertThat(manager.getMaxOnlineReservations()).isZero();
+        assertThat(manager.getMaxOnlineExemptList()).isEmpty();
+        assertThat(manager.isQueueWhenMaxOnline()).isFalse();
+        assertThat(manager.isWhitelistAllowBypass()).isFalse();
+        assertThat(manager.getAlwaysOnlineList()).isEmpty();
+        assertThat(manager.getShutdownOnProxyExitList()).isEmpty();
+        assertThat(manager.getStopAllIgnoreList()).containsExactly("alpha", "beta");
+        assertThat(manager.isBuiltinLobbyBalancerEnabled()).isFalse();
+        assertThat(manager.getBalancerLobbies()).isEmpty();
+        assertThat(manager.getBalancerLimbos()).isEmpty();
+        assertThat(manager.getBalancerMinOnline()).isZero();
+        assertThat(manager.isBalancerAutoScaleEnabled()).isFalse();
+        assertThat(manager.isBalancerScaleDownEnabled()).isFalse();
+        assertThat(manager.isSendToLimboOnStart()).isFalse();
+        assertThat(manager.getForcedHostOfflineBehavior()).isEqualTo(ForcedHostOfflineBehavior.DISCONNECT);
+        assertThat(manager.getAddonCatalogUrl()).isEqualTo("http://127.0.0.1:18881/catalog/addons.json");
+        assertThat(manager.getAddonExtraCatalogUrls()).isEmpty();
+        assertThat(manager.getAddonExtraEntries()).isEmpty();
+        assertThat(manager.isAddonAutoLoadOnStartup()).isFalse();
+    }
 }
