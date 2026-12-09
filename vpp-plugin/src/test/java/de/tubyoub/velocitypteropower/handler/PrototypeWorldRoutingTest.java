@@ -35,6 +35,9 @@ class PrototypeWorldRoutingTest {
     private PlayerConnectionHandler handler;
     private AssignmentClient.Result resolved, verified;
     private boolean fail;
+    private boolean claimOk;
+    private int claims;
+    private final java.util.ArrayDeque<Runnable> tasks = new java.util.ArrayDeque<>();
     private ProxyConfig proxyConfig;
 
     private RegisteredServer server(String name) {
@@ -80,6 +83,10 @@ class PrototypeWorldRoutingTest {
         alpha = server("alpha"); beta = server("beta"); lobby = server("holding");
         resolved = new AssignmentClient.Result(AssignmentClient.Status.EXISTING,"alpha");
         verified = new AssignmentClient.Result(AssignmentClient.Status.MATCH,"alpha");
+        makeHandler(false);
+    }
+
+    private void makeHandler(boolean cold) {
         handler = new PlayerConnectionHandler(proxy, plugin, new PrototypeWorldGate(
             new PrototypeWorldGate.Port() {
                 public AssignmentClient.Result resolve(UUID p) throws IOException {
@@ -90,7 +97,144 @@ class PrototypeWorldRoutingTest {
                     if (fail) throw new IOException("fixture");
                     return verified;
                 }
-            }, Set.of("alpha","beta"), Set.of("holding")));
+                public AssignmentClient.Result claimStart(UUID p, String target) {
+                    claims++;
+                    return new AssignmentClient.Result(claimOk ? AssignmentClient.Status.START_CLAIMED
+                        : AssignmentClient.Status.WAIT_EXISTING, target);
+                }
+            }, Set.of("alpha","beta"), Set.of("holding"), cold));
+    }
+
+    private de.tubyoub.velocitypteropower.service.ServerStateCache coldFixture() {
+        makeHandler(true);
+        var conn = mock(com.velocitypowered.api.proxy.ServerConnection.class);
+        when(conn.getServer()).thenReturn(lobby);
+        when(player.getCurrentServer()).thenReturn(Optional.of(conn));
+        when(player.getProtocolState()).thenReturn(com.velocitypowered.api.network.ProtocolState.PLAY);
+        when(api.isServerOnline("alpha","srv-a")).thenReturn(false);
+        resolved = new AssignmentClient.Result(AssignmentClient.Status.WAIT_EXISTING,"alpha");
+        var cfg = plugin.getConfigurationManager();
+        when(cfg.resolveStartupTimeout(any())).thenReturn(60);
+        when(cfg.getMaxOnlineServers()).thenReturn(2);
+        var lifecycle = mock(de.tubyoub.velocitypteropower.lifecycle.ServerLifecycleManager.class);
+        when(plugin.getServerLifecycleManager()).thenReturn(lifecycle);
+        when(lifecycle.countOnlineServersExcluding(Set.of())).thenReturn(0);
+        when(plugin.getRateLimitTracker().canMakeRequest()).thenReturn(true);
+        var cache = new de.tubyoub.velocitypteropower.service.ServerStateCache(30);
+        cache.put("srv-a", de.tubyoub.velocitypteropower.service.ServerStateCache.State.OFFLINE);
+        when(plugin.getServerStateCache()).thenReturn(cache);
+        var scheduler = mock(com.velocitypowered.api.scheduler.Scheduler.class);
+        when(proxy.getScheduler()).thenReturn(scheduler);
+        when(scheduler.buildTask(eq(plugin), any(Runnable.class))).thenAnswer(inv -> {
+            Runnable r = inv.getArgument(1);
+            var builder = mock(com.velocitypowered.api.scheduler.Scheduler.TaskBuilder.class);
+            when(builder.delay(anyLong(), any(java.util.concurrent.TimeUnit.class))).thenReturn(builder);
+            when(builder.schedule()).thenAnswer(x -> {
+                tasks.add(r);
+                return mock(com.velocitypowered.api.scheduler.ScheduledTask.class);
+            });
+            return builder;
+        });
+        return cache;
+    }
+
+    private void queueCold() {
+        var e = new ServerPreConnectEvent(player,beta);
+        handler.onServerPreConnect(e);
+        assertFalse(e.getResult().isAllowed());
+    }
+
+    @Test void claimedStartAndExactTargetTransfer() {
+        var cache = coldFixture();
+        claimOk = true;
+        queueCold();
+        queueCold();
+        assertEquals(1,tasks.size());
+        assertTrue(handler.hasActiveWaiters("alpha"));
+        tasks.remove().run();
+        assertEquals(1,claims);
+        verify(api,times(1)).powerServer("srv-a",de.tubyoub.velocitypteropower.http.PowerSignal.START);
+        verified = new AssignmentClient.Result(AssignmentClient.Status.WAIT_EXISTING,"alpha");
+        tasks.remove().run();
+        verify(player,never()).createConnectionRequest(any());
+        cache.put("srv-a",de.tubyoub.velocitypteropower.service.ServerStateCache.State.RUNNING);
+        when(api.isServerOnline("alpha","srv-a")).thenReturn(true);
+        verified = new AssignmentClient.Result(AssignmentClient.Status.MATCH,"alpha");
+        var builder = mock(com.velocitypowered.api.proxy.ConnectionRequestBuilder.class);
+        when(player.createConnectionRequest(alpha)).thenReturn(builder);
+        resolved = new AssignmentClient.Result(AssignmentClient.Status.EXISTING,"alpha");
+        var premature = new ServerPreConnectEvent(player,alpha);
+        handler.onServerPreConnect(premature);
+        assertFalse(premature.getResult().isAllowed());
+        when(builder.connect()).thenAnswer(inv -> {
+            var event = new ServerPreConnectEvent(player,alpha);
+            handler.onServerPreConnect(event);
+            handler.onPrototypeFinalConnect(event);
+            assertEquals(Optional.of(alpha),event.getResult().getServer());
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        });
+        tasks.remove().run();
+        verify(player,times(1)).createConnectionRequest(alpha);
+        verify(player,never()).createConnectionRequest(beta);
+        assertFalse(handler.hasActiveWaiters("alpha"));
+        assertTrue(tasks.isEmpty());
+    }
+
+    @Test void noClaimNoPower() {
+        coldFixture();
+        queueCold();
+        tasks.remove().run();
+        assertEquals(1,claims);
+        verify(api,never()).powerServer(anyString(),any());
+        assertTrue(tasks.isEmpty());
+    }
+
+    @Test void unknownPanelStateDeniedBeforeClaim() {
+        var cache = coldFixture();
+        cache.clear();
+        queueCold();
+        tasks.remove().run();
+        assertEquals(0,claims);
+        verify(api,never()).powerServer(anyString(),any());
+    }
+
+    @Test void staleSessionDeniedBeforeClaim() {
+        coldFixture();
+        queueCold();
+        when(proxy.getPlayer(player.getUniqueId())).thenReturn(Optional.of(mock(Player.class)));
+        tasks.remove().run();
+        assertEquals(0,claims);
+        verify(api,never()).powerServer(anyString(),any());
+    }
+
+    @Test void unknownCapacityDeniedBeforeClaim() {
+        coldFixture();
+        when(plugin.getServerLifecycleManager().countOnlineServersExcluding(Set.of())).thenReturn(-1);
+        queueCold();
+        tasks.remove().run();
+        assertEquals(0,claims);
+        verify(api,never()).powerServer(anyString(),any());
+    }
+
+    @Test void whitelistRevokedBeforeDispatch() {
+        coldFixture();
+        queueCold();
+        when(whitelist.isPlayerWhitelisted("alpha","Fixture")).thenReturn(false);
+        tasks.remove().run();
+        assertEquals(0,claims);
+        verify(api,never()).powerServer(anyString(),any());
+    }
+
+    @Test void disconnectCancelsWaiting() {
+        coldFixture();
+        claimOk = true;
+        queueCold();
+        tasks.remove().run();
+        handler.cancelPendingConnect(player.getUniqueId());
+        tasks.remove().run();
+        verify(api,times(1)).powerServer(anyString(),any());
+        verify(player,never()).createConnectionRequest(any());
+        assertFalse(handler.hasActiveWaiters("alpha"));
     }
 
     @Test void selectedTargetUsesNormalPolicyAndLateGate() {

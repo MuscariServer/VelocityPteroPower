@@ -78,6 +78,22 @@ public class PlayerConnectionHandler {
   /** Servers someone actually joined since their last cold start (idleStartShutdownTime must not fire). */
   private final Set<String> joinedSinceColdStart = ConcurrentHashMap.newKeySet();
   private final Map<UUID, String> autoConnectTargets = new ConcurrentHashMap<>();
+  private final Map<UUID, PrototypeWait> prototypeWaits = new ConcurrentHashMap<>();
+
+  private static final class PrototypeWait {
+    final Player player;
+    final RegisteredServer holding, target;
+    final PteroServerInfo info;
+    final long deadline;
+    volatile long readySince;
+    volatile boolean connecting;
+    PrototypeWait(Player player, RegisteredServer holding, RegisteredServer target,
+                  PteroServerInfo info, long seconds) {
+      this.player = player; this.holding = holding; this.target = target; this.info = info;
+      this.deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+    }
+    String name() { return target.getServerInfo().getName(); }
+  }
 
   public PlayerConnectionHandler(ProxyServer proxyServer, VelocityPteroPower plugin) {
     this(proxyServer, plugin, PrototypeWorldGate.fromProperties());
@@ -103,6 +119,11 @@ public class PlayerConnectionHandler {
    * True if players are queued waiting for this server, or a startup watcher/settle is active.
    */
   public boolean hasActiveWaiters(String serverName) {
+    return hasLegacyWaiters(serverName) || prototypeWaits.values().stream()
+        .anyMatch(w -> w.name().equals(serverName));
+  }
+
+  private boolean hasLegacyWaiters(String serverName) {
     Set<UUID> waiting = waitingPlayers.get(serverName);
     if (waiting != null && !waiting.isEmpty()) {
       return true;
@@ -128,6 +149,7 @@ public class PlayerConnectionHandler {
    * Called on player disconnect.
    */
   public void cancelPendingConnect(UUID playerId) {
+    prototypeWaits.remove(playerId);
     softRequeueAttempts.remove(playerId);
     PendingConnect pending = pendingConnects.remove(playerId);
     if (pending != null) {
@@ -346,7 +368,8 @@ public class PlayerConnectionHandler {
       return;
     }
 
-    if (isPlayerOnCooldown(player, serverName) && event.getPreviousServer() != null) {
+    if (!prototypeResume(player, serverName)
+        && isPlayerOnCooldown(player, serverName) && event.getPreviousServer() != null) {
       event.setResult(ServerPreConnectEvent.ServerResult.denied());
       return;
     }
@@ -354,15 +377,16 @@ public class PlayerConnectionHandler {
     // Already starting / settling / queued — skip blocking online check on the event thread
     boolean alreadyManagingStart = startingServers.contains(serverName)
         || settlingServers.contains(serverName)
-        || hasActiveWaiters(serverName);
+        || hasLegacyWaiters(serverName);
     boolean isOnline = alreadyManagingStart
         ? false
         : apiClient.isServerOnline(serverName, serverId);
 
-    // WAIT_EXISTING conflates offline, unknown, and unsafe. Never authorize a cold start
-    // using it. Until the explicit start contract is available, keep this prototype online-only.
+    // Separate opt-in cold-start path. It never enters the legacy retry/start queue.
     if (prototypeGate.enabled() && !isOnline) {
       event.setResult(ServerPreConnectEvent.ServerResult.denied());
+      if (prototypeGate.coldStart() && !alreadyManagingStart)
+        prototypeQueue(player, targetServer, serverInfo);
       return;
     }
 
@@ -381,6 +405,10 @@ public class PlayerConnectionHandler {
     }
 
     if (isOnline) {
+      if (prototypeGate.enabled() && !prototypeTransferReady(player, serverName)) {
+        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        return;
+      }
       // If the player is already connected to the target server, do not attempt a transfer
       boolean alreadyOnTarget = player
           .getCurrentServer()
@@ -433,7 +461,8 @@ public class PlayerConnectionHandler {
             && (plugin.getMaintenanceCoordinator() == null
                 || !plugin.getMaintenanceCoordinator().isBlocked(player, name))
             && !startingServers.contains(name) && !settlingServers.contains(name)
-            && !hasActiveWaiters(name)
+            && !hasLegacyWaiters(name)
+            && prototypeTransferReady(player, name)
             && apiClient.isServerOnline(name, info.getServerId())
             && prototypeSession(player)) return;
       }
@@ -441,6 +470,141 @@ public class PlayerConnectionHandler {
       // Missing state or unexpected policy error is not authorization.
     }
     event.setResult(ServerPreConnectEvent.ServerResult.denied());
+  }
+
+  private boolean prototypeResume(Player player, String name) {
+    if (!prototypeGate.coldStart()) return false;
+    PrototypeWait w = prototypeWaits.get(player.getUniqueId());
+    return w != null && w.player == player && w.name().equals(name)
+        && w.connecting && prototypeCurrent(w);
+  }
+
+  private boolean prototypeTransferReady(Player player, String target) {
+    return prototypeWaits.values().stream().noneMatch(w -> w.name().equals(target))
+        || prototypeResume(player, target);
+  }
+
+  private boolean prototypeCurrent(PrototypeWait w) {
+    return prototypeWaits.get(w.player.getUniqueId()) == w
+        && System.nanoTime() - w.deadline < 0
+        && prototypeSession(w.player) && w.player.getProtocolState() == ProtocolState.PLAY
+        && w.player.getCurrentServer().map(c -> c.getServer() == w.holding).orElse(false)
+        && prototypeHolding(w.holding)
+        && proxyServer.getServer(w.name()).orElse(null) == w.target
+        && serverInfoMap.get(w.name()) == w.info;
+  }
+
+  private boolean prototypePolicy(PrototypeWait w, boolean startup) {
+    if (!prototypeCurrent(w)
+        || !plugin.getWhitelistManager().isPlayerWhitelisted(w.name(), w.player.getUsername())
+        || (plugin.getMaintenanceCoordinator() != null
+            && plugin.getMaintenanceCoordinator().isBlocked(w.player, w.name()))) return false;
+    if (!startup) return true;
+    var passwords = plugin.getStartPasswordService();
+    return (passwords == null || !passwords.requiresPassword(w.name())
+        || passwords.canBypass(w.player)
+        || passwords.isAuthorized(w.player.getUniqueId(), w.name()))
+        && !startingServers.contains(w.name()) && !hasLegacyWaiters(w.name())
+        && rateLimitTracker.canMakeRequest();
+  }
+
+  private boolean prototypePanelState(PrototypeWait w,
+      de.tubyoub.velocitypteropower.service.ServerStateCache.State expected) {
+    var cache = plugin.getServerStateCache();
+    var e = cache == null ? null : cache.get(w.info.getServerId());
+    long age = e == null ? -1 : System.currentTimeMillis() - e.updatedAtMs;
+    return e != null && e.state == expected && age >= 0 && age <= 15000;
+  }
+
+  // Stricter than legacy exemptions/bypass: count all panel-managed servers,
+  // reject unknown count, and require an explicit positive cap.
+  private boolean prototypeCapacity() {
+    int cap = configurationManager.getMaxOnlineServers();
+    int reserved = configurationManager.getMaxOnlineReservations();
+    var lifecycle = plugin.getServerLifecycleManager();
+    if (cap <= 0 || reserved < 0 || reserved >= cap || lifecycle == null) return false;
+    int online = lifecycle.countOnlineServersExcluding(java.util.Set.of());
+    return online >= 0 && online < cap - reserved;
+  }
+
+  private void prototypeRemove(PrototypeWait w) {
+    prototypeWaits.remove(w.player.getUniqueId(), w);
+  }
+
+  private void prototypeSchedule(PrototypeWait w, Runnable action, long delay) {
+    try {
+      proxyServer.getScheduler().buildTask(plugin, () -> {
+        try { action.run(); }
+        catch (RuntimeException ex) { prototypeRemove(w); }
+      }).delay(delay, TimeUnit.SECONDS).schedule();
+    } catch (RuntimeException ex) { prototypeRemove(w); }
+  }
+
+  // Only a player already on an allowlisted holding server may initiate a start.
+  // No forced-host cold-start, persistent queue or automatic retry of power.
+  private synchronized void prototypeQueue(Player player, RegisteredServer target, PteroServerInfo info) {
+    var holding = player.getCurrentServer().map(c -> c.getServer()).orElse(null);
+    if (holding == null || !prototypeHolding(holding) || !prototypeSession(player)
+        || player.getProtocolState() != ProtocolState.PLAY
+        || prototypeWaits.size() >= 32 || prototypeWaits.containsKey(player.getUniqueId())) return;
+    int timeout = configurationManager.resolveStartupTimeout(info);
+    if (timeout <= 0) return;
+    var w = new PrototypeWait(player, holding, target, info, Math.min(timeout, 900));
+    prototypeWaits.put(player.getUniqueId(), w);
+    prototypeSchedule(w, () -> prototypeDispatch(w), 0);
+  }
+
+  private void prototypeDispatch(PrototypeWait w) {
+    var offline = de.tubyoub.velocitypteropower.service.ServerStateCache.State.OFFLINE;
+    if (!prototypePolicy(w, true) || !prototypePanelState(w, offline)
+        || !prototypeCapacity() || !prototypePolicy(w, true) || !prototypePanelState(w, offline)) {
+      prototypeRemove(w);
+      return;
+    }
+    // Claim at dispatch, not when queued. Lost response or post-claim denial
+    // consumes the grant; no retry or retirement from the proxy.
+    long begin = System.nanoTime();
+    if (!prototypeGate.claim(w.player.getUniqueId(), w.name())
+        || System.nanoTime() - begin > TimeUnit.SECONDS.toNanos(2)
+        || !prototypePolicy(w, true) || !prototypePanelState(w, offline)) {
+      prototypeRemove(w);
+      return;
+    }
+    playerCooldowns.put(w.player.getUniqueId(), System.currentTimeMillis());
+    // Synchronous existing panel API on the scheduler worker. It returns void;
+    // this records an attempted request, NOT confirmation that the server started.
+    // No deferred legacy power queue and no linked-peer starts.
+    apiClient.powerServer(w.info.getServerId(), PowerSignal.START);
+    plugin.recordServerStartSignalSent();
+    prototypeSchedule(w, () -> prototypePoll(w), 2);
+  }
+
+  private void prototypePoll(PrototypeWait w) {
+    if (!prototypePolicy(w, false)) {
+      prototypeRemove(w);
+      return;
+    }
+    var running = de.tubyoub.velocitypteropower.service.ServerStateCache.State.RUNNING;
+    boolean ready = prototypePanelState(w, running)
+        && apiClient.isServerOnline(w.name(), w.info.getServerId())
+        && prototypeGate.matches(w.player.getUniqueId(), w.name())
+        && prototypePolicy(w, false);
+    if (!ready) w.readySince = 0;
+    else {
+      if (w.readySince == 0) w.readySince = System.nanoTime();
+      if (System.nanoTime() - w.readySince >= TimeUnit.SECONDS.toNanos(Math.max(0, w.info.getJoinDelay()))
+          && prototypeCurrent(w)) {
+        // One connection attempt; normal pre-connect and late gate still execute.
+        // Keep the idle-stop protection until completion or bounded cleanup.
+        w.connecting = true;
+        w.player.createConnectionRequest(w.target).connect().whenComplete((r, ex) -> prototypeRemove(w));
+        if (prototypeWaits.get(w.player.getUniqueId()) == w)
+          prototypeSchedule(w, () -> prototypeRemove(w), 30);
+        return;
+      }
+    }
+    prototypeSchedule(w, () -> prototypePoll(w),
+        Math.max(2, Math.min(10, configurationManager.resolvePollInterval(w.info))));
   }
 
   private void handleUnmanagedServer(Player player, String serverName) {
