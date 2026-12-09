@@ -3,8 +3,14 @@ name: Unit & Contract Tests
 on:
   push:
     branches: ["main", "dev", "0.9.6-rework"]
-  pull_request:
-    branches: ["main", "dev", "0.9.6-rework"]
+  # PRs use the full reactor verify in fork-verification.yml.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: reactor-tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   unit-and-contract-tests:
@@ -20,7 +26,7 @@ jobs:
           cache: maven
 
       - name: Build reactor & run Tier 1 unit + 3-panel contract tests
-        run: mvn -B test package --file pom.xml
+        run: mvn -B verify --file pom.xml
 
       - name: Upload Surefire test reports
         if: always()

@@ -22,8 +22,8 @@ concurrency:
 
 jobs:
   publish:
-    # The fork's experimental integration branch must only produce CI artifacts.
-    if: github.repository != 'Naini0712/VelocityPteroPower' || github.ref_name != 'feature/virtual-limbo-support'
+    # Repository ID survives owner/name changes. Forks never publish externally.
+    if: github.repository_id == '780177660'
     runs-on: ubuntu-latest
 
     steps:
