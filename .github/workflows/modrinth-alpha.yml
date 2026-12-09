@@ -6,7 +6,7 @@ name: Modrinth Alpha + Nightly (every commit)
 
 on:
   push:
-    branches: ['**']
+    branches: ['**', '!feature/scaling-isolated-routing']
     paths-ignore:
       - 'workflows/**'
       - 'README.md'
@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   publish:
+    if: github.ref != 'refs/heads/feature/scaling-isolated-routing'
     runs-on: ubuntu-latest
 
     steps:

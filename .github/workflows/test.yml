@@ -2,7 +2,7 @@ name: Unit & Contract Tests
 
 on:
   push:
-    branches: ["main", "dev", "0.9.6-rework"]
+    branches: ["main", "dev", "0.9.6-rework", "feature/scaling-isolated-routing"]
   pull_request:
     branches: ["main", "dev", "0.9.6-rework"]
 

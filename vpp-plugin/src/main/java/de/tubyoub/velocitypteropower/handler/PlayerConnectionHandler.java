@@ -56,6 +56,7 @@ public class PlayerConnectionHandler {
   }
 
   private final ProxyServer proxyServer;
+  private final PrototypeWorldGate prototypeGate;
   private final VelocityPteroPower plugin;
   private final ComponentLogger logger;
   private final ConfigurationManager configurationManager;
@@ -79,6 +80,11 @@ public class PlayerConnectionHandler {
   private final Map<UUID, String> autoConnectTargets = new ConcurrentHashMap<>();
 
   public PlayerConnectionHandler(ProxyServer proxyServer, VelocityPteroPower plugin) {
+    this(proxyServer, plugin, PrototypeWorldGate.fromProperties());
+  }
+
+  PlayerConnectionHandler(ProxyServer proxyServer, VelocityPteroPower plugin, PrototypeWorldGate prototypeGate) {
+    this.prototypeGate = java.util.Objects.requireNonNull(prototypeGate);
     this.proxyServer = proxyServer;
     this.plugin = plugin;
     this.logger = plugin.getFilteredLogger();
@@ -139,6 +145,7 @@ public class PlayerConnectionHandler {
 
   /** Resume a persisted wait after reconnect, if any. */
   public void tryResumePersistentQueue(Player player) {
+    if (prototypeGate.enabled()) return; // No cold start or stale queue resume in isolated prototype.
     if (!configurationManager.isPersistentQueueEnabled() || plugin.getPersistentQueueService() == null) {
       return;
     }
@@ -181,7 +188,30 @@ public class PlayerConnectionHandler {
   @Subscribe(priority = 10)
   public void onServerPreConnect(ServerPreConnectEvent event) {
     Player player = event.getPlayer();
-    RegisteredServer targetServer = event.getOriginalServer();
+    RegisteredServer originalTarget = event.getOriginalServer();
+    RegisteredServer targetServer = originalTarget;
+    if (prototypeGate.enabled()) {
+      // Preserve an earlier denial; do not accept a prior plugin's rewritten target.
+      if (!event.getResult().isAllowed()) return;
+      if (event.getResult().getServer().orElse(null) != originalTarget || !prototypeSession(player)) {
+        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        return;
+      }
+      String requested = originalTarget.getServerInfo().getName();
+      if (prototypeHolding(originalTarget)) return;
+      String selected = prototypeGate.select(player.getUniqueId(), requested);
+      if (selected == null || !prototypeSession(player)) {
+        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        return;
+      }
+      targetServer = proxyServer.getServer(selected).orElse(null);
+      if (targetServer == null || !serverInfoMap.containsKey(selected)
+          || !selected.equals(targetServer.getServerInfo().getName())) {
+        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        return;
+      }
+      event.setResult(ServerPreConnectEvent.ServerResult.allowed(targetServer));
+    }
     String serverName = targetServer.getServerInfo().getName();
 
     // Public API: allow addons to intercept and reroute/cancel before any internal logic
@@ -204,13 +234,22 @@ public class PlayerConnectionHandler {
               }
               String t = ctx.getTargetServer();
               if (t != null && !t.equalsIgnoreCase(serverName)) {
+                if (prototypeGate.enabled()) {
+                  event.setResult(ServerPreConnectEvent.ServerResult.denied());
+                  return;
+                }
                 proxyServer.getServer(t).ifPresentOrElse(rs -> event.setResult(ServerPreConnectEvent.ServerResult.allowed(rs)), () -> event.setResult(ServerPreConnectEvent.ServerResult.denied()));
                 return;
               }
               // If handled but no override, continue with default/event flow
             }
           }
-        } catch (Throwable ignored2) {}
+        } catch (Throwable ignored2) {
+          if (prototypeGate.enabled()) {
+            event.setResult(ServerPreConnectEvent.ServerResult.denied());
+            return;
+          }
+        }
 
         // 2) Event-based interception (pre-events)
         if (prev == null) {
@@ -222,6 +261,10 @@ public class PlayerConnectionHandler {
           }
           String t = evt.getTargetServer();
           if (t != null && !t.equalsIgnoreCase(serverName)) {
+            if (prototypeGate.enabled()) {
+              event.setResult(ServerPreConnectEvent.ServerResult.denied());
+              return;
+            }
             proxyServer.getServer(t).ifPresentOrElse(rs -> event.setResult(ServerPreConnectEvent.ServerResult.allowed(rs)), () -> event.setResult(ServerPreConnectEvent.ServerResult.denied()));
             return;
           }
@@ -234,12 +277,21 @@ public class PlayerConnectionHandler {
           }
           String t = evt.getTargetServer();
           if (t != null && !t.equalsIgnoreCase(serverName)) {
+            if (prototypeGate.enabled()) {
+              event.setResult(ServerPreConnectEvent.ServerResult.denied());
+              return;
+            }
             proxyServer.getServer(t).ifPresentOrElse(rs -> event.setResult(ServerPreConnectEvent.ServerResult.allowed(rs)), () -> event.setResult(ServerPreConnectEvent.ServerResult.denied()));
             return;
           }
         }
       }
-    } catch (Throwable ignored) {}
+    } catch (Throwable ignored) {
+      if (prototypeGate.enabled()) {
+        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        return;
+      }
+    }
 
     PteroServerInfo serverInfo = serverInfoMap.get(serverName);
     if (serverInfo == null) {
@@ -286,7 +338,7 @@ public class PlayerConnectionHandler {
                 && !activePending.cancelled
                 && activePending.serverName.equalsIgnoreCase(serverName))
             || serverName.equals(autoConnectTargets.get(player.getUniqueId()));
-    if (vppInitiated) {
+    if (vppInitiated && !prototypeGate.enabled()) {
       logger.debug(
           "Allowing VPP-initiated transfer for {} -> {}.",
           player.getUsername(),
@@ -306,6 +358,13 @@ public class PlayerConnectionHandler {
     boolean isOnline = alreadyManagingStart
         ? false
         : apiClient.isServerOnline(serverName, serverId);
+
+    // WAIT_EXISTING conflates offline, unknown, and unsafe. Never authorize a cold start
+    // using it. Until the explicit start contract is available, keep this prototype online-only.
+    if (prototypeGate.enabled() && !isOnline) {
+      event.setResult(ServerPreConnectEvent.ServerResult.denied());
+      return;
+    }
 
     // Single-use start password (#32): required before cold-start
     var passwordService = plugin.getStartPasswordService();
@@ -341,6 +400,47 @@ public class PlayerConnectionHandler {
     }
 
     handleOfflineServerConnection(event, player, serverName, serverId, serverInfo);
+  }
+
+  private boolean prototypeSession(Player player) {
+    return player != null && player.isActive() && proxyServer.getConfiguration().isOnlineMode()
+        && proxyServer.getPlayer(player.getUniqueId()).orElse(null) == player;
+  }
+
+  private boolean prototypeHolding(RegisteredServer target) {
+    String name = target.getServerInfo().getName();
+    // Holding is explicitly allowlisted and NOT a panel-managed gameplay server.
+    return prototypeGate.holding(name) && !serverInfoMap.containsKey(name)
+        && proxyServer.getServer(name).orElse(null) == target;
+  }
+
+  /** Late check of the actual result, including changes by earlier listeners.
+   * Not a security boundary against arbitrary plugins or direct backend access. */
+  @Subscribe(priority = Short.MIN_VALUE)
+  public void onPrototypeFinalConnect(ServerPreConnectEvent event) {
+    if (!prototypeGate.enabled() || !event.getResult().isAllowed()) return;
+    try {
+      Player player = event.getPlayer();
+      RegisteredServer target = event.getResult().getServer().orElse(null);
+      if (target != null && prototypeSession(player)) {
+        if (prototypeHolding(target)) return;
+        String name = target.getServerInfo().getName();
+        PteroServerInfo info = serverInfoMap.get(name);
+        if (info != null && proxyServer.getServer(name).orElse(null) == target
+            && prototypeGate.matches(player.getUniqueId(), name)
+            && prototypeSession(player)
+            && plugin.getWhitelistManager().isPlayerWhitelisted(name, player.getUsername())
+            && (plugin.getMaintenanceCoordinator() == null
+                || !plugin.getMaintenanceCoordinator().isBlocked(player, name))
+            && !startingServers.contains(name) && !settlingServers.contains(name)
+            && !hasActiveWaiters(name)
+            && apiClient.isServerOnline(name, info.getServerId())
+            && prototypeSession(player)) return;
+      }
+    } catch (RuntimeException ex) {
+      // Missing state or unexpected policy error is not authorization.
+    }
+    event.setResult(ServerPreConnectEvent.ServerResult.denied());
   }
 
   private void handleUnmanagedServer(Player player, String serverName) {
@@ -673,6 +773,7 @@ public class PlayerConnectionHandler {
 
   private void scheduleDelayedConnect(
     Player player, String targetServerName, PteroServerInfo targetServerInfo) {
+    if (prototypeGate.enabled()) return;
     UUID playerId = player.getUniqueId();
     // Remove player from any OTHER server's wait queue so switching targets
     // doesn't leave an earlier server pulling them away later.
@@ -868,6 +969,7 @@ public class PlayerConnectionHandler {
   }
 
   private boolean tryStartWhenCapacityAllows(String serverName, PteroServerInfo serverInfo) {
+    if (prototypeGate.enabled()) return false;
     if (plugin.getMaintenanceCoordinator() != null
         && plugin.getMaintenanceCoordinator().isBlocked(serverName)) {
       return false;
@@ -1003,6 +1105,7 @@ public class PlayerConnectionHandler {
   }
 
   private void connectPlayerToServer(Player player, String serverName, boolean fromStartupWait) {
+    if (prototypeGate.enabled()) return; // Never resume a legacy delayed transfer.
     if (!player.isActive()) {
       cancelPendingConnect(player.getUniqueId());
       return;

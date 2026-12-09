@@ -1,0 +1,64 @@
+package de.tubyoub.velocitypteropower.scaling;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+/** Assignment client for isolated integration; no VPP event registration. */
+public final class AssignmentClient {
+    private static final Pattern RESPONSE = Pattern.compile(
+        "\\{\"version\":1,\"mode\":\"assignment\",\"status\":\"([A-Z_]+)\",\"server_id\":(null|\"([a-z][a-z0-9_-]{0,63})\")\\}");
+    public enum Status {
+        ASSIGNED, EXISTING, WAIT_EXISTING, WAIT_RESERVATION, NO_CANDIDATE,
+        MATCH, UNAVAILABLE, BAD_REQUEST, DENIED
+    }
+    public record Result(Status status, String serverId) {}
+    private final ShadowClient transport;
+
+    public AssignmentClient(Path path, int timeoutMs) {
+        transport = new ShadowClient(path, timeoutMs);
+    }
+
+    private static Result parse(String response, String target) throws IOException {
+        var m = RESPONSE.matcher(response);
+        if (!m.matches()) throw new IOException("invalid assignment response");
+        try {
+            Status status = Status.valueOf(m.group(1));
+            String server = m.group(3);
+            boolean carriesServer = switch (status) {
+                case ASSIGNED, EXISTING, WAIT_EXISTING, WAIT_RESERVATION, MATCH -> true;
+                default -> false;
+            };
+            if (carriesServer != (server != null)) throw new IOException("inconsistent response");
+            if (target == null && status == Status.MATCH) throw new IOException("unexpected match");
+            if (target != null) {
+                if (status == Status.ASSIGNED || status == Status.EXISTING
+                        || status == Status.WAIT_RESERVATION || status == Status.NO_CANDIDATE)
+                    throw new IOException("unexpected verify status");
+                if (server != null && !target.equals(server)) throw new IOException("target mismatch");
+            }
+            return new Result(status, server);
+        } catch (IllegalArgumentException ex) {
+            throw new IOException("unknown status");
+        }
+    }
+
+    public Result resolve(UUID player) throws IOException {
+        return request(player, null);
+    }
+
+    public Result verify(UUID player, String target) throws IOException {
+        if (target == null || !target.matches("[a-z][a-z0-9_-]{0,63}"))
+            throw new IOException("invalid target");
+        return request(player, target);
+    }
+
+    private Result request(UUID player, String target) throws IOException {
+        if (player == null || player.equals(new UUID(0, 0))) throw new IOException("invalid UUID");
+        String op = target == null ? "resolve" : "verify";
+        String tail = target == null ? "" : ",\"target\":\"" + target + "\"";
+        return parse(transport.exchange("{\"version\":1,\"op\":\"" + op
+            + "\",\"player_uuid\":\"" + player + "\"" + tail + "}\n"), target);
+    }
+}
