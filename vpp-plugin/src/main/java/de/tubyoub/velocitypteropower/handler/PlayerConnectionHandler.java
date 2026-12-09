@@ -563,18 +563,20 @@ public class PlayerConnectionHandler {
     }
     // Claim at dispatch, not when queued. Lost response or post-claim denial
     // consumes the grant; no retry or retirement from the proxy.
+    String panelId = w.info.getServerId();
     long begin = System.nanoTime();
-    if (!prototypeGate.claim(w.player.getUniqueId(), w.name())
+    if (!prototypeGate.claim(w.player.getUniqueId(), w.name(), panelId)
         || System.nanoTime() - begin > TimeUnit.SECONDS.toNanos(2)
-        || !prototypePolicy(w, true) || !prototypePanelState(w, offline)) {
+        || !prototypePolicy(w, true) || !prototypePanelState(w, offline)
+        || !java.util.Objects.equals(panelId, w.info.getServerId())) {
       prototypeRemove(w);
       return;
     }
     playerCooldowns.put(w.player.getUniqueId(), System.currentTimeMillis());
-    // Synchronous existing panel API on the scheduler worker. It returns void;
-    // this records an attempted request, NOT confirmation that the server started.
-    // No deferred legacy power queue and no linked-peer starts.
-    apiClient.powerServer(w.info.getServerId(), PowerSignal.START);
+    // The logged claim has committed durable intent before the response.
+    // The existing void API still cannot prove HTTP or terminal execution.
+    // No fallback, deferred legacy power queue, linked-peer starts, or retry.
+    apiClient.powerServer(panelId, PowerSignal.START);
     plugin.recordServerStartSignalSent();
     prototypeSchedule(w, () -> prototypePoll(w), 2);
   }

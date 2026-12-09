@@ -13,7 +13,7 @@ final class PrototypeWorldGate {
     interface Port {
         AssignmentClient.Result resolve(UUID player) throws IOException;
         AssignmentClient.Result verify(UUID player, String target) throws IOException;
-        default AssignmentClient.Result claimStart(UUID player, String target) throws IOException {
+        default AssignmentClient.Result claimStartLogged(UUID player, String target, String panelId) throws IOException {
             throw new IOException("startup claim unavailable");
         }
     }
@@ -54,7 +54,7 @@ final class PrototypeWorldGate {
         return new PrototypeWorldGate(new Port() {
             public AssignmentClient.Result resolve(UUID p) throws IOException { return client.resolve(p); }
             public AssignmentClient.Result verify(UUID p, String t) throws IOException { return client.verify(p, t); }
-            public AssignmentClient.Result claimStart(UUID p, String t) throws IOException { return client.claimStart(p, t); }
+            public AssignmentClient.Result claimStartLogged(UUID p, String t, String panelId) throws IOException { return client.claimStartLogged(p, t, panelId); }
         }, parse(worlds), parse(holding), "true".equals(cold));
     }
 
@@ -82,10 +82,10 @@ final class PrototypeWorldGate {
         } catch (IOException | RuntimeException ex) { return null; }
     }
 
-    boolean claim(UUID player, String target) {
+    boolean claim(UUID player, String target, String panelId) {
         if (!coldStart || !worlds.contains(target)) return false;
         try {
-            var r = port.claimStart(player, target);
+            var r = port.claimStartLogged(player, target, panelId);
             return r != null && r.status() == AssignmentClient.Status.START_CLAIMED
                 && target.equals(r.serverId());
         } catch (IOException | RuntimeException ex) { return false; }

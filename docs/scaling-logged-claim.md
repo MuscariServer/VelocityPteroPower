@@ -1,0 +1,5 @@
+# Isolated scaling logged claim (D03-6A)
+
+On the isolated prototype cold-start path, the actual PlayerConnectionHandler now requests claim_start_logged with the exact logical target and configured Panel ID. The compatible scaling service must be started with an explicitly bound journal and Panel mapping. The service returns START_CLAIMED only after consuming the grant and committing intent. No fallback to old claim_start. Unavailable service, old protocol, lost reply or denial means no power request. Existing policy/session/Panel freshness checks remain, and the Panel ID used for the logged claim is the ID passed to START. The existing void API cannot record HTTP outcome or prove terminal execution. Claimed grants stay held. No changes to legacy/non-prototype behavior; no production enablement. Actual VPP/Panel live verification and authenticated terminal reconciliation remain pending.
+
+Scaling counterpart: https://github.com/MuscariServer/MinecraftServerHorizontalScaling/commit/07dfac0cbc482fb19f870acc7c3e22b5a5472546 .

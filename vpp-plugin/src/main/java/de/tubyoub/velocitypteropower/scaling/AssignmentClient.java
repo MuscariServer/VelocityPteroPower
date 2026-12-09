@@ -38,7 +38,7 @@ public final class AssignmentClient {
                 case WAIT_EXISTING -> true;
                 case MATCH -> op.equals("verify");
                 case START_CANDIDATE -> op.equals("check_start");
-                case START_CLAIMED -> op.equals("claim_start");
+                case START_CLAIMED -> op.equals("claim_start") || op.equals("claim_start_logged");
             };
             if (!valid) throw new IOException("unexpected operation status");
             if (target != null && server != null && !target.equals(server))
@@ -64,6 +64,17 @@ public final class AssignmentClient {
     /** Consume once, immediately before dispatch; never retry a lost success. */
     public Result claimStart(UUID player, String target) throws IOException {
         return targetRequest(player, "claim_start", target);
+    }
+
+    /** Requires the journal-enabled service; never falls back to claimStart. */
+    public Result claimStartLogged(UUID player, String target, String panelId) throws IOException {
+        if (target == null || !target.matches("[a-z][a-z0-9_-]{0,63}")
+            || panelId == null || !panelId.matches("[0-9a-f]{8}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+            || player == null || player.equals(new UUID(0, 0)))
+            throw new IOException("invalid logged claim");
+        return parse(transport.exchange("{\"version\":1,\"op\":\"claim_start_logged\""
+            + ",\"player_uuid\":\"" + player + "\",\"target\":\"" + target
+            + "\",\"panel_id\":\"" + panelId + "\"}\n"), "claim_start_logged", target);
     }
 
     private Result targetRequest(UUID player, String op, String target) throws IOException {

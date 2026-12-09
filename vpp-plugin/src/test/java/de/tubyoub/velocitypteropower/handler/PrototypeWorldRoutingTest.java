@@ -36,6 +36,7 @@ class PrototypeWorldRoutingTest {
     private AssignmentClient.Result resolved, verified;
     private boolean fail;
     private boolean claimOk;
+    private boolean journalUnavailable;
     private int claims;
     private final java.util.ArrayDeque<Runnable> tasks = new java.util.ArrayDeque<>();
     private ProxyConfig proxyConfig;
@@ -97,8 +98,10 @@ class PrototypeWorldRoutingTest {
                     if (fail) throw new IOException("fixture");
                     return verified;
                 }
-                public AssignmentClient.Result claimStart(UUID p, String target) {
+                public AssignmentClient.Result claimStartLogged(UUID p, String target, String panelId) throws IOException {
                     claims++;
+                    assertEquals("srv-a", panelId);
+                    if (journalUnavailable) throw new IOException("journal unavailable");
                     return new AssignmentClient.Result(claimOk ? AssignmentClient.Status.START_CLAIMED
                         : AssignmentClient.Status.WAIT_EXISTING, target);
                 }
@@ -186,6 +189,17 @@ class PrototypeWorldRoutingTest {
         tasks.remove().run();
         assertEquals(1,claims);
         verify(api,never()).powerServer(anyString(),any());
+        assertTrue(tasks.isEmpty());
+    }
+
+    @Test void journalFailureNeverFallsBackToPower() {
+        coldFixture();
+        claimOk = true;
+        journalUnavailable = true;
+        queueCold();
+        tasks.remove().run();
+        assertEquals(1, claims);
+        verify(api, never()).powerServer(anyString(), any());
         assertTrue(tasks.isEmpty());
     }
 
