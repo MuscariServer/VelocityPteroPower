@@ -13,8 +13,11 @@ final class PrototypeWorldGate {
     interface Port {
         AssignmentClient.Result resolve(UUID player) throws IOException;
         AssignmentClient.Result verify(UUID player, String target) throws IOException;
-        default AssignmentClient.Result claimStartLogged(UUID player, String target, String panelId) throws IOException {
+        default AssignmentClient.Result claimStartEvidenced(UUID player, String target, String panelId) throws IOException {
             throw new IOException("startup claim unavailable");
+        }
+        default AssignmentClient.Result recordStartResult(UUID p, String t, String panelId, String grantId, int code) throws IOException {
+            throw new IOException("dispatch result unavailable");
         }
     }
     private final Port port;
@@ -54,7 +57,8 @@ final class PrototypeWorldGate {
         return new PrototypeWorldGate(new Port() {
             public AssignmentClient.Result resolve(UUID p) throws IOException { return client.resolve(p); }
             public AssignmentClient.Result verify(UUID p, String t) throws IOException { return client.verify(p, t); }
-            public AssignmentClient.Result claimStartLogged(UUID p, String t, String panelId) throws IOException { return client.claimStartLogged(p, t, panelId); }
+            public AssignmentClient.Result claimStartEvidenced(UUID p, String t, String panelId) throws IOException { return client.claimStartEvidenced(p, t, panelId); }
+            public AssignmentClient.Result recordStartResult(UUID p, String t, String panelId, String gid, int code) throws IOException { return client.recordStartResult(p,t,panelId,gid,code); }
         }, parse(worlds), parse(holding), "true".equals(cold));
     }
 
@@ -82,11 +86,21 @@ final class PrototypeWorldGate {
         } catch (IOException | RuntimeException ex) { return null; }
     }
 
-    boolean claim(UUID player, String target, String panelId) {
+    String claim(UUID player, String target, String panelId) {
+        if (!coldStart || !worlds.contains(target)) return null;
+        try {
+            var r = port.claimStartEvidenced(player, target, panelId);
+            return r != null && r.status() == AssignmentClient.Status.START_CLAIMED
+                && target.equals(r.serverId()) && r.grantId() != null && r.grantId().matches("[0-9a-f]{32}")
+                ? r.grantId() : null;
+        } catch (IOException | RuntimeException ex) { return null; }
+    }
+
+    boolean record(UUID player, String target, String panelId, String gid, int code) {
         if (!coldStart || !worlds.contains(target)) return false;
         try {
-            var r = port.claimStartLogged(player, target, panelId);
-            return r != null && r.status() == AssignmentClient.Status.START_CLAIMED
+            var r = port.recordStartResult(player, target, panelId, gid, code);
+            return r != null && r.status() == AssignmentClient.Status.RESULT_RECORDED
                 && target.equals(r.serverId());
         } catch (IOException | RuntimeException ex) { return false; }
     }

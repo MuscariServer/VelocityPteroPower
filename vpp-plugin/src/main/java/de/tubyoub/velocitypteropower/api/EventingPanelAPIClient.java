@@ -49,6 +49,24 @@ public class EventingPanelAPIClient implements PanelAPIClient {
     }
 
     @Override
+    public int startObserved(String serverId) {
+        String serverName = null;
+        for (Map.Entry<String, PteroServerInfo> e : plugin.getServerInfoMap().entrySet()) {
+            if (e.getValue() != null && serverId != null && serverId.equals(e.getValue().getServerId())) {
+                if (serverName != null) return 0;
+                serverName = e.getKey();
+            }
+        }
+        if (serverName == null) return 0;
+        var event = new ServerPowerSignalEvent(serverName, serverId, PowerSignal.START.name());
+        var api = VPPApiProvider.get();
+        if (api != null) api.getEventBus().post(event);
+        // Unlike legacy powerServer, a changed signal is never permitted.
+        if (event.isCancelled() || !PowerSignal.START.name().equals(event.getSignal())) return 0;
+        return delegate.startObserved(serverId);
+    }
+
+    @Override
     public boolean isServerOnline(String serverName, String serverId) {
         return delegate.isServerOnline(serverName, serverId);
     }

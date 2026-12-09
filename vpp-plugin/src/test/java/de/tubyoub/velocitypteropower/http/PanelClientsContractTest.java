@@ -120,6 +120,8 @@ class PanelClientsContractTest {
             assertThat(client.isServerOnline("survival", "srv-ptero")).isTrue();
 
             client.powerServer("srv-ptero", PowerSignal.START);
+            assertThat(client.startObserved("12345678")).isEqualTo(204);
+            assertThat(client.startObserved("../power")).isZero();
             assertThat(recordedBodies).anyMatch(b -> b.contains("\"signal\"") && b.contains("\"start\""));
 
             ServerResourceUsage usage1 = client.fetchServerResources("srv-ptero").get(5, TimeUnit.SECONDS);

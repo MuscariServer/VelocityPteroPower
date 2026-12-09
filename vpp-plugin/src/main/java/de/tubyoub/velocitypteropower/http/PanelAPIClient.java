@@ -18,6 +18,9 @@ public interface PanelAPIClient {
      * @param signal   The power action to perform (START, STOP, RESTART, KILL).
      */
     void powerServer(String serverId, PowerSignal signal);
+
+    /** Isolated START only. 0 means no reliable final HTTP status; never fall back to powerServer. */
+    default int startObserved(String serverId) { return 0; }
     /**
      * Checks if a server is currently online and running according to the configured method.
      * This might involve pinging the server via Velocity or querying the Panel API.

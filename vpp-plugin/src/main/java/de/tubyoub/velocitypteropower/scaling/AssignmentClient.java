@@ -11,9 +11,11 @@ public final class AssignmentClient {
         "\\{\"version\":1,\"mode\":\"assignment\",\"status\":\"([A-Z_]+)\",\"server_id\":(null|\"([a-z][a-z0-9_-]{0,63})\")\\}");
     public enum Status {
         ASSIGNED, EXISTING, WAIT_EXISTING, WAIT_RESERVATION, NO_CANDIDATE,
-        MATCH, START_CANDIDATE, START_CLAIMED, UNAVAILABLE, BAD_REQUEST, DENIED
+        MATCH, START_CANDIDATE, START_CLAIMED, RESULT_RECORDED, UNAVAILABLE, BAD_REQUEST, DENIED
     }
-    public record Result(Status status, String serverId) {}
+    public record Result(Status status, String serverId, String grantId) {
+        public Result(Status status, String serverId) { this(status, serverId, null); }
+    }
     private final ShadowClient transport;
 
     public AssignmentClient(Path path, int timeoutMs) {
@@ -21,6 +23,12 @@ public final class AssignmentClient {
     }
 
     private static Result parse(String response, String op, String target) throws IOException {
+        String grantId = null;
+        var grant = Pattern.compile(",\"grant_id\":\"([0-9a-f]{32})\"\\}$").matcher(response);
+        if (grant.find()) {
+            grantId = grant.group(1);
+            response = response.substring(0, grant.start()) + "}";
+        }
         var m = RESPONSE.matcher(response);
         if (!m.matches()) throw new IOException("invalid assignment response");
         try {
@@ -28,7 +36,7 @@ public final class AssignmentClient {
             String server = m.group(3);
             boolean carriesServer = switch (status) {
                 case ASSIGNED, EXISTING, WAIT_EXISTING, WAIT_RESERVATION, MATCH,
-                     START_CANDIDATE, START_CLAIMED -> true;
+                     START_CANDIDATE, START_CLAIMED, RESULT_RECORDED -> true;
                 default -> false;
             };
             if (carriesServer != (server != null)) throw new IOException("inconsistent response");
@@ -38,12 +46,15 @@ public final class AssignmentClient {
                 case WAIT_EXISTING -> true;
                 case MATCH -> op.equals("verify");
                 case START_CANDIDATE -> op.equals("check_start");
-                case START_CLAIMED -> op.equals("claim_start") || op.equals("claim_start_logged");
+                case START_CLAIMED -> op.equals("claim_start") || op.equals("claim_start_logged") || op.equals("claim_start_evidenced");
+                case RESULT_RECORDED -> op.equals("record_start_result");
             };
             if (!valid) throw new IOException("unexpected operation status");
             if (target != null && server != null && !target.equals(server))
                 throw new IOException("target mismatch");
-            return new Result(status, server);
+            if ((grantId != null) != (op.equals("claim_start_evidenced") && status == Status.START_CLAIMED))
+                throw new IOException("missing or unexpected grant ID");
+            return new Result(status, server, grantId);
         } catch (IllegalArgumentException ex) {
             throw new IOException("unknown status");
         }
@@ -75,6 +86,27 @@ public final class AssignmentClient {
         return parse(transport.exchange("{\"version\":1,\"op\":\"claim_start_logged\""
             + ",\"player_uuid\":\"" + player + "\",\"target\":\"" + target
             + "\",\"panel_id\":\"" + panelId + "\"}\n"), "claim_start_logged", target);
+    }
+
+    public Result claimStartEvidenced(UUID player, String target, String panelId) throws IOException {
+        return evidenceRequest(player, target, panelId, "claim_start_evidenced", "");
+    }
+
+    public Result recordStartResult(UUID player, String target, String panelId, String grantId, int code) throws IOException {
+        if (grantId == null || !grantId.matches("[0-9a-f]{32}") || !(code == 0 || code >= 200 && code <= 599))
+            throw new IOException("invalid result");
+        return evidenceRequest(player, target, panelId, "record_start_result",
+            ",\"grant_id\":\"" + grantId + "\",\"http_status\":" + code);
+    }
+
+    private Result evidenceRequest(UUID player, String target, String panelId, String op, String tail) throws IOException {
+        if (target == null || !target.matches("[a-z][a-z0-9_-]{0,63}")
+            || panelId == null || !panelId.matches("[0-9a-f]{8}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+            || player == null || player.equals(new UUID(0, 0)))
+            throw new IOException("invalid evidence request");
+        return parse(transport.exchange("{\"version\":1,\"op\":\"" + op
+            + "\",\"player_uuid\":\"" + player + "\",\"target\":\"" + target
+            + "\",\"panel_id\":\"" + panelId + "\"" + tail + "}\n"), op, target);
     }
 
     private Result targetRequest(UUID player, String op, String target) throws IOException {

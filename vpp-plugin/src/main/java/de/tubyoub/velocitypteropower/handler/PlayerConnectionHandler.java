@@ -565,7 +565,8 @@ public class PlayerConnectionHandler {
     // consumes the grant; no retry or retirement from the proxy.
     String panelId = w.info.getServerId();
     long begin = System.nanoTime();
-    if (!prototypeGate.claim(w.player.getUniqueId(), w.name(), panelId)
+    String grantId = prototypeGate.claim(w.player.getUniqueId(), w.name(), panelId);
+    if (grantId == null
         || System.nanoTime() - begin > TimeUnit.SECONDS.toNanos(2)
         || !prototypePolicy(w, true) || !prototypePanelState(w, offline)
         || !java.util.Objects.equals(panelId, w.info.getServerId())) {
@@ -573,10 +574,17 @@ public class PlayerConnectionHandler {
       return;
     }
     playerCooldowns.put(w.player.getUniqueId(), System.currentTimeMillis());
-    // The logged claim has committed durable intent before the response.
-    // The existing void API still cannot prove HTTP or terminal execution.
-    // No fallback, deferred legacy power queue, linked-peer starts, or retry.
-    apiClient.powerServer(panelId, PowerSignal.START);
+    // Only this isolated path uses the observed START operation.
+    // No fallback to the legacy void API. All outcomes remain uncertain.
+    int code;
+    try { code = apiClient.startObserved(panelId); }
+    catch (RuntimeException ex) { code = 0; }
+    if (!(code >= 200 && code <= 599)) code = 0;
+    boolean recorded = prototypeGate.record(w.player.getUniqueId(), w.name(), panelId, grantId, code);
+    if (!recorded || code < 200 || code >= 300) {
+      prototypeRemove(w);
+      return;
+    }
     plugin.recordServerStartSignalSent();
     prototypeSchedule(w, () -> prototypePoll(w), 2);
   }

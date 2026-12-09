@@ -38,6 +38,10 @@ class PrototypeWorldRoutingTest {
     private boolean claimOk;
     private boolean journalUnavailable;
     private int claims;
+    private int results;
+    private boolean resultUnavailable;
+    private int resultCode;
+    private static final String GID = "a".repeat(32);
     private final java.util.ArrayDeque<Runnable> tasks = new java.util.ArrayDeque<>();
     private ProxyConfig proxyConfig;
 
@@ -98,18 +102,27 @@ class PrototypeWorldRoutingTest {
                     if (fail) throw new IOException("fixture");
                     return verified;
                 }
-                public AssignmentClient.Result claimStartLogged(UUID p, String target, String panelId) throws IOException {
+                public AssignmentClient.Result claimStartEvidenced(UUID p, String target, String panelId) throws IOException {
                     claims++;
                     assertEquals("srv-a", panelId);
                     if (journalUnavailable) throw new IOException("journal unavailable");
                     return new AssignmentClient.Result(claimOk ? AssignmentClient.Status.START_CLAIMED
-                        : AssignmentClient.Status.WAIT_EXISTING, target);
+                        : AssignmentClient.Status.WAIT_EXISTING, target, claimOk ? GID : null);
+                }
+                public AssignmentClient.Result recordStartResult(UUID p, String target, String panelId, String gid, int code) throws IOException {
+                    assertEquals(GID, gid);
+                    assertEquals("srv-a", panelId);
+                    results++;
+                    resultCode = code;
+                    if (resultUnavailable) throw new IOException("result unavailable");
+                    return new AssignmentClient.Result(AssignmentClient.Status.RESULT_RECORDED,target);
                 }
             }, Set.of("alpha","beta"), Set.of("holding"), cold));
     }
 
     private de.tubyoub.velocitypteropower.service.ServerStateCache coldFixture() {
         makeHandler(true);
+        when(api.startObserved("srv-a")).thenReturn(204);
         var conn = mock(com.velocitypowered.api.proxy.ServerConnection.class);
         when(conn.getServer()).thenReturn(lobby);
         when(player.getCurrentServer()).thenReturn(Optional.of(conn));
@@ -156,7 +169,9 @@ class PrototypeWorldRoutingTest {
         assertTrue(handler.hasActiveWaiters("alpha"));
         tasks.remove().run();
         assertEquals(1,claims);
-        verify(api,times(1)).powerServer("srv-a",de.tubyoub.velocitypteropower.http.PowerSignal.START);
+        verify(api,times(1)).startObserved("srv-a");
+        assertEquals(1,results);
+        assertEquals(204,resultCode);
         verified = new AssignmentClient.Result(AssignmentClient.Status.WAIT_EXISTING,"alpha");
         tasks.remove().run();
         verify(player,never()).createConnectionRequest(any());
@@ -189,6 +204,7 @@ class PrototypeWorldRoutingTest {
         tasks.remove().run();
         assertEquals(1,claims);
         verify(api,never()).powerServer(anyString(),any());
+        verify(api,never()).startObserved(anyString());
         assertTrue(tasks.isEmpty());
     }
 
@@ -199,7 +215,32 @@ class PrototypeWorldRoutingTest {
         queueCold();
         tasks.remove().run();
         assertEquals(1, claims);
-        verify(api, never()).powerServer(anyString(), any());
+        verify(api,never()).powerServer(anyString(),any());
+        verify(api,never()).startObserved(anyString());
+        assertTrue(tasks.isEmpty());
+    }
+
+    @Test void resultFailureStopsPollingAndNeverRetries() {
+        coldFixture();
+        claimOk = true;
+        resultUnavailable = true;
+        queueCold();
+        tasks.remove().run();
+        verify(api,times(1)).startObserved("srv-a");
+        assertEquals(1,results);
+        assertTrue(tasks.isEmpty());
+        verify(api,never()).powerServer(anyString(),any());
+    }
+
+    @Test void unknownResponseRecordedAndNeverRetries() {
+        coldFixture();
+        claimOk = true;
+        when(api.startObserved("srv-a")).thenReturn(0);
+        queueCold();
+        tasks.remove().run();
+        verify(api,times(1)).startObserved("srv-a");
+        assertEquals(1,results);
+        assertEquals(0,resultCode);
         assertTrue(tasks.isEmpty());
     }
 
@@ -210,6 +251,7 @@ class PrototypeWorldRoutingTest {
         tasks.remove().run();
         assertEquals(0,claims);
         verify(api,never()).powerServer(anyString(),any());
+        verify(api,never()).startObserved(anyString());
     }
 
     @Test void staleSessionDeniedBeforeClaim() {
@@ -219,6 +261,7 @@ class PrototypeWorldRoutingTest {
         tasks.remove().run();
         assertEquals(0,claims);
         verify(api,never()).powerServer(anyString(),any());
+        verify(api,never()).startObserved(anyString());
     }
 
     @Test void unknownCapacityDeniedBeforeClaim() {
@@ -228,6 +271,7 @@ class PrototypeWorldRoutingTest {
         tasks.remove().run();
         assertEquals(0,claims);
         verify(api,never()).powerServer(anyString(),any());
+        verify(api,never()).startObserved(anyString());
     }
 
     @Test void whitelistRevokedBeforeDispatch() {
@@ -237,6 +281,7 @@ class PrototypeWorldRoutingTest {
         tasks.remove().run();
         assertEquals(0,claims);
         verify(api,never()).powerServer(anyString(),any());
+        verify(api,never()).startObserved(anyString());
     }
 
     @Test void disconnectCancelsWaiting() {
@@ -246,7 +291,7 @@ class PrototypeWorldRoutingTest {
         tasks.remove().run();
         handler.cancelPendingConnect(player.getUniqueId());
         tasks.remove().run();
-        verify(api,times(1)).powerServer(anyString(),any());
+        verify(api,times(1)).startObserved("srv-a");
         verify(player,never()).createConnectionRequest(any());
         assertFalse(handler.hasActiveWaiters("alpha"));
     }
@@ -258,7 +303,8 @@ class PrototypeWorldRoutingTest {
         assertEquals(Optional.of(alpha),e.getResult().getServer());
         verify(whitelist, atLeastOnce()).isPlayerWhitelisted("alpha","Fixture");
         verify(api, atLeastOnce()).isServerOnline("alpha","srv-a");
-        verify(api, never()).powerServer(anyString(),any());
+        verify(api,never()).powerServer(anyString(),any());
+        verify(api,never()).startObserved(anyString());
     }
 
     @Test void lateRewriteRejected() {
@@ -275,6 +321,7 @@ class PrototypeWorldRoutingTest {
         handler.onServerPreConnect(e);
         assertFalse(e.getResult().isAllowed());
         verify(api,never()).powerServer(anyString(),any());
+        verify(api,never()).startObserved(anyString());
         assertTrue(plugin.getWaitingPlayers().isEmpty());
     }
 
@@ -288,6 +335,7 @@ class PrototypeWorldRoutingTest {
         handler.onServerPreConnect(f);
         assertFalse(f.getResult().isAllowed());
         verify(api,never()).powerServer(anyString(),any());
+        verify(api,never()).startObserved(anyString());
     }
 
     @Test void priorDenialAndOfflineAuthenticationPreserved() {
