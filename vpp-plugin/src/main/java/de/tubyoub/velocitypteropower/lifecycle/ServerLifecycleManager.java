@@ -67,6 +67,7 @@ public class ServerLifecycleManager {
    * @return The scheduled task, or null if disabled by configuration.
    */
   public ScheduledTask scheduleServerShutdown(String serverName, String serverId, int timeoutSeconds) {
+    if (plugin.isAutomaticShutdownDelegated()) return null;
     // Always-online servers must never be auto-shutdown, regardless of per-server timeout
     var alwaysOnline = configurationManager.getAlwaysOnlineList();
     if (alwaysOnline != null && alwaysOnline.stream().anyMatch(s -> s.equalsIgnoreCase(serverName))) {
@@ -96,6 +97,7 @@ public class ServerLifecycleManager {
               // Clear tracking and any displayed deadline when the scheduled check fires
               scheduledShutdowns.remove(serverName);
               plugin.getShutdownDeadlines().remove(serverName);
+              if (plugin.isAutomaticShutdownDelegated()) return;
               if (plugin.getPlayerConnectionHandler() != null
                   && !plugin.getPlayerConnectionHandler().isSafeToIdleStop(serverName)) {
                 logger.info(
@@ -167,6 +169,7 @@ public class ServerLifecycleManager {
   }
 
   public void checkAndScheduleShutdownIfNeeded(String serverName, PteroServerInfo serverInfo) {
+    if (plugin.isAutomaticShutdownDelegated()) return;
     if (hasScheduledShutdown(serverName)) {
       logger.debug("Shutdown check for '{}': Task already pending.", serverName);
       return;
@@ -241,6 +244,10 @@ public class ServerLifecycleManager {
               @Override
               public void run() {
                 shutdownConfirmations.remove(serverName);
+                if (plugin.isAutomaticShutdownDelegated()) {
+                  shutdownRetryCounts.remove(serverName);
+                  return;
+                }
                 // Abort stale confirmation retries if a player is now starting/waiting for this server
                 if (plugin.getPlayerConnectionHandler() != null
                     && !plugin.getPlayerConnectionHandler().isSafeToIdleStop(serverName)) {
@@ -339,6 +346,7 @@ public class ServerLifecycleManager {
    * If PANEL_API is used and rate limited, returns -1 to indicate unknown.
    */
   public void scheduleIdleShutdownSweep() {
+    if (plugin.isAutomaticShutdownDelegated()) return;
     int interval = configurationManager.getIdleShutdownCheckInterval();
     if (interval <= 0) {
       logger.debug("Idle shutdown sweep disabled (interval <= 0).");
@@ -348,6 +356,7 @@ public class ServerLifecycleManager {
     Runnable task = new Runnable() {
       @Override public void run() {
         try {
+          if (plugin.isAutomaticShutdownDelegated()) return;
           for (Map.Entry<String, PteroServerInfo> e : serverInfoMap.entrySet()) {
             String name = e.getKey();
             PteroServerInfo info = e.getValue();
