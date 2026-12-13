@@ -413,11 +413,11 @@ class AdmissionReservationTest {
         when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
         var start = reservation.startOnce(() -> true, () -> {
             assertFalse(reservation.cancel().isDone());
-            verify(client, never()).releaseAdmission(any(), any(), any());
             return true;
         });
         runTask();
         assertTrue(start.join());
+        verify(client, never()).releaseAdmission(any(), any(), any());
         runTask();
         assertTrue(reservation.cancel().join());
     }
