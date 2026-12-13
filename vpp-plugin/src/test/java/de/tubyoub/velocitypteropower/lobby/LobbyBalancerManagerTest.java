@@ -180,4 +180,22 @@ class LobbyBalancerManagerTest {
         field.setAccessible(true);
         return field.get(balancer);
     }
+    @Test
+    void coordinatedBalancerCannotStartUnreservedLobby() throws Exception {
+        when(plugin.isAutomaticShutdownDelegated()).thenReturn(true);
+        LobbyBalancerManager balancer = new LobbyBalancerManager(plugin);
+        Method method = LobbyBalancerManager.class.getDeclaredMethod("tryStart", String.class);
+        method.setAccessible(true);
+        assertThat((Boolean) method.invoke(balancer, "lobby-2")).isFalse();
+        verify(apiClient, never()).powerServer(anyString(), eq(PowerSignal.START));
+    }
+
+    @Test
+    void delegatedShutdownDoesNotScaleDownLobbies() throws Exception {
+        when(plugin.isAutomaticShutdownDelegated()).thenReturn(true);
+        LobbyBalancerManager balancer = new LobbyBalancerManager(plugin);
+        invoke(balancer, "scaleDownIfNeeded");
+        verify(apiClient, never()).powerServer(anyString(), eq(PowerSignal.STOP));
+    }
+
 }

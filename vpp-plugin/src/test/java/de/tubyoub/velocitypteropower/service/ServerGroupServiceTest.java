@@ -87,6 +87,13 @@ class ServerGroupServiceTest {
     }
 
     @Test
+    void coordinatedLinkedStartCannotBypassPeerAdmission() {
+        when(plugin.isAutomaticShutdownDelegated()).thenReturn(true);
+        service.startLinkedPeers("survival");
+        verify(api, never()).powerServer(anyString(), any());
+    }
+
+    @Test
     void startLinkedPeersRespectsTheRateLimit() {
         when(rateLimit.canMakeRequest()).thenReturn(false);
         service.startLinkedPeers("survival");

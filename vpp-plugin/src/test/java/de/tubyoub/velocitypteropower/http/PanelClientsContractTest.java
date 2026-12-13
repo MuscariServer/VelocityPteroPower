@@ -165,6 +165,50 @@ class PanelClientsContractTest {
     }
 
     @Test
+    void coordinatedPterodactylStartIsExactBoundedAndNeverFallsBack() throws Exception {
+        UUID uuid = UUID.fromString("12345678-0000-4000-8000-000000000001");
+        when(config.getPanelType()).thenReturn(PanelType.pterodactyl);
+        when(config.getPterodactylApiKey()).thenReturn("ptlc_fixture");
+        var status = new AtomicInteger(204);
+        server.createContext("/api/client/", ex -> {
+            recordedPaths.add(ex.getRequestURI().getPath());
+            recordedBodies.add(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            if (!"POST".equals(ex.getRequestMethod())
+                    || !"Bearer ptlc_fixture".equals(ex.getRequestHeaders().getFirst("Authorization"))) {
+                respond(ex, 401, "");
+                return;
+            }
+            if (status.get() == 307) ex.getResponseHeaders().set("Location", "/unexpected");
+            respond(ex, status.get(), "");
+        });
+        server.start();
+        var client = new PterodactylAPIClient(plugin);
+        var unsupported = new PelicanAPIClient(plugin);
+        try {
+            assertThat(client.supportsCoordinatedStart("12345678", uuid)).isTrue();
+            assertThat(client.supportsCoordinatedStart("12345679", uuid)).isFalse();
+            assertThat(client.submitCoordinatedStart("12345679", uuid)).isFalse();
+            assertThat(unsupported.supportsCoordinatedStart("12345678", uuid)).isFalse();
+            assertThat(unsupported.submitCoordinatedStart("12345678", uuid)).isFalse();
+            assertThat(recordedPaths).isEmpty();
+            assertThat(client.submitCoordinatedStart("12345678", uuid)).isTrue();
+            assertThat(recordedPaths).containsExactly("/api/client/servers/12345678/power");
+            assertThat(recordedBodies).containsExactly("{\"signal\":\"start\"}");
+            status.set(500);
+            assertThat(client.submitCoordinatedStart("12345678", uuid)).isFalse();
+            status.set(307);
+            assertThat(client.submitCoordinatedStart("12345678", uuid)).isFalse();
+            assertThat(recordedPaths).containsExactly(
+                    "/api/client/servers/12345678/power",
+                    "/api/client/servers/12345678/power",
+                    "/api/client/servers/12345678/power");
+        } finally {
+            client.shutdown();
+            unsupported.shutdown();
+        }
+    }
+
+    @Test
     void pelicanClientValidatesKeyParsesResourcesAndRejects401() throws Exception {
         when(config.getPanelType()).thenReturn(PanelType.pelican);
         when(config.getPterodactylApiKey()).thenReturn("pacc_valid_pelican_token");

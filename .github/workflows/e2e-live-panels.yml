@@ -1,9 +1,7 @@
 name: Live Panel + Wings E2E Suite
 
 on:
-  schedule:
-    # Run nightly at 03:00 UTC against :latest Panels & :latest Wings
-    - cron: '0 3 * * *'
+  # Full live-panel matrix is a deliberate pre-release/compatibility check.
   workflow_dispatch:
     inputs:
       panel:
@@ -16,6 +14,9 @@ on:
           - pterodactyl
           - pelican
           - calagopus
+
+permissions:
+  contents: read
 
 jobs:
   build-plugin:

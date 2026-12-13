@@ -23,7 +23,7 @@ concurrency:
 jobs:
   deploy-alpha:
     name: Deploy alpha package to Maven Central
-    if: github.event_name != 'release'
+    if: github.repository_id == '780177660' && github.event_name != 'release'
     runs-on: ubuntu-latest
     environment: maven-central
 
@@ -86,7 +86,7 @@ jobs:
 
   deploy-release:
     name: Deploy release package to Maven Central
-    if: github.event_name == 'release'
+    if: github.repository_id == '780177660' && github.event_name == 'release'
     runs-on: ubuntu-latest
     environment: maven-central
 
@@ -144,6 +144,8 @@ jobs:
           mvn -B -DskipTests deploy -P release -pl vpp-api
 
   verify-build:
+    # Fork release-profile checks are manual; ordinary PRs run full reactor verify.
+    if: github.repository_id == '780177660' || github.event_name == 'workflow_dispatch'
     name: Verify API build works
     runs-on: ubuntu-latest
 

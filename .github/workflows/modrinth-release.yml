@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   publish:
+    if: github.repository_id == '780177660'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
