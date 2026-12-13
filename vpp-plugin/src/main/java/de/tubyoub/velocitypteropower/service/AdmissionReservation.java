@@ -32,6 +32,8 @@ public final class AdmissionReservation {
     private CompletableFuture<Boolean> pinOperation;
     private boolean dispatchClaimed;
     private boolean dispatchPending;
+    private boolean startAttempted;
+    private boolean startPending;
     private CompletableFuture<Boolean> acquisition;
     private CompletableFuture<Boolean> releaseOperation;
     private CompletableFuture<Boolean> cancellation;
@@ -65,7 +67,7 @@ public final class AdmissionReservation {
      * remains uncertain: the server-side lease must still expire normally.
      */
     synchronized boolean isAbandonableUncertain() {
-        return state == State.UNCERTAIN && !dispatchPending;
+        return state == State.UNCERTAIN && !dispatchPending && !startPending;
     }
 
     /**
@@ -74,7 +76,7 @@ public final class AdmissionReservation {
      * released when no dispatch was started. Cancellation waits for this RPC.
      */
     public synchronized CompletableFuture<Boolean> pinForDispatch() {
-        if (!isUsable() || dispatchClaimed) return CompletableFuture.completedFuture(false);
+        if (!isUsable() || dispatchClaimed || startPending) return CompletableFuture.completedFuture(false);
         if (pinOperation != null) return pinOperation.copy();
         String heldToken = token;
         try {
@@ -102,7 +104,7 @@ public final class AdmissionReservation {
      * Cleanup is deferred until the caller confirms that the dispatch has settled.
      */
     public synchronized boolean claimDispatch() {
-        if (!isUsable() || !dispatchPinned || dispatchClaimed) return false;
+        if (!isUsable() || !dispatchPinned || dispatchClaimed || startPending) return false;
         dispatchClaimed = true;
         dispatchPending = true;
         return true;
@@ -113,6 +115,52 @@ public final class AdmissionReservation {
         if (!dispatchPending) return;
         dispatchPending = false;
         if (cancellation != null) finishCancellation(cancellation);
+    }
+
+    /**
+     * One attempt on the coordinator worker, with no retry even on denial or
+     * response loss. The remote START intent is independent of lease release.
+     * Cancellation before local submission commitment prevents the Panel call;
+     * after commitment cleanup waits for the call to return (not Wings proof).
+     */
+    public synchronized CompletableFuture<Boolean> startOnce(
+            java.util.function.BooleanSupplier eligible,
+            java.util.function.BooleanSupplier submit) {
+        if (!isUsable() || startAttempted || dispatchClaimed || pinOperation != null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        startAttempted = true;
+        startPending = true;
+        String heldToken = token;
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    synchronized (this) {
+                        if (!isUsable() || !eligible.getAsBoolean()) return false;
+                    }
+                    if (!client.claimStart(server, requestId, heldToken)) return false;
+                    synchronized (this) {
+                        if (!isUsable() || !eligible.getAsBoolean()) return false;
+                        // Submission commits here, mutually exclusive with cancel().
+                        // No further queue or retry after this point.
+                    }
+                    return submit.getAsBoolean();
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new CompletionException(error);
+                } catch (IOException | RuntimeException error) {
+                    throw new CompletionException(error);
+                } finally {
+                    synchronized (this) {
+                        startPending = false;
+                        if (cancellation != null) finishCancellation(cancellation);
+                    }
+                }
+            }, worker).copy();
+        } catch (RuntimeException error) {
+            startPending = false;
+            return CompletableFuture.failedFuture(error);
+        }
     }
 
     public UUID requestId() {
@@ -165,7 +213,7 @@ public final class AdmissionReservation {
         if (cancellation != null) return cancellation.copy();
         cancellation = new CompletableFuture<>();
         var result = cancellation;
-        if (dispatchPending) return result.copy();
+        if (dispatchPending || startPending) return result.copy();
         if (pinOperation != null && !pinOperation.isDone()) {
             pinOperation.whenComplete((pinned, error) -> finishCancellation(result));
             return result.copy();
@@ -201,7 +249,7 @@ public final class AdmissionReservation {
         if (state == State.RELEASED || state == State.DENIED) {
             return CompletableFuture.completedFuture(true);
         }
-        if (state != State.HELD || dispatchPending || (pinOperation != null && !pinOperation.isDone())) {
+        if (state != State.HELD || dispatchPending || startPending || (pinOperation != null && !pinOperation.isDone())) {
             return CompletableFuture.failedFuture(new IllegalStateException("Admission not releasable"));
         }
         state = State.RELEASING;

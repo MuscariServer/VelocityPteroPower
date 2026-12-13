@@ -245,6 +245,29 @@ class PowerCoordinatorClientTest {
         assertEquals(123456L, client.acquireAdmission(serverId, requestId).orElseThrow().remainingMillis());
     }
 
+    @Test void claimStartRequiresExactAuthenticatedBoolean() throws Exception {
+        response = "{\"granted\":true}";
+        assertTrue(client.claimStart(serverId, requestId, TOKEN));
+        assertEquals("/v1/admission/claim-start", path.get());
+        assertEquals("Bearer " + SECRET, auth.get());
+        var json = new ObjectMapper().readTree(body.get());
+        assertEquals(TOKEN, json.get("token").asText());
+        assertEquals(serverId.toString(), json.get("server_uuid").asText());
+        assertEquals(requestId.toString(), json.get("request_id").asText());
+        assertEquals(3, json.size());
+        response = "{\"granted\":false}";
+        assertFalse(client.claimStart(serverId, requestId, TOKEN));
+        for (String malformed : new String[]{"{}", "{\"granted\":\"true\"}",
+                "{\"granted\":true,\"extra\":false}",
+                "{\"granted\":false,\"granted\":true}", "{\"granted\":true} {}"}) {
+            response = malformed;
+            assertThrows(IOException.class, () -> client.claimStart(serverId, requestId, TOKEN));
+        }
+        status = 404;
+        assertThrows(IOException.class, () -> client.claimStart(serverId, requestId, TOKEN));
+        assertEquals(8, calls.get());
+    }
+
     @Test void pinRequiresAuthenticatedExactTokenAndBooleanResponse() throws Exception {
         response = "{\"pinned\":true}";
         assertTrue(client.pinAdmission(serverId, requestId, TOKEN));

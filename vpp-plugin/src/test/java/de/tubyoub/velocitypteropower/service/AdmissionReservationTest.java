@@ -345,6 +345,83 @@ class AdmissionReservationTest {
         assertFalse(delayed.claimDispatch());
     }
 
+    @Test void startGrantAllowsExactlyOneSubmission() throws Exception {
+        acquireHeld();
+        when(client.claimStart(server, reservation.requestId(), token)).thenReturn(true);
+        var submitted = new java.util.concurrent.atomic.AtomicInteger();
+        var start = reservation.startOnce(() -> true, () -> { submitted.incrementAndGet(); return true; });
+        assertFalse(start.isDone());
+        assertFalse(reservation.startOnce(() -> true, () -> true).join());
+        assertFalse(reservation.pinForDispatch().join());
+        runTask();
+        assertTrue(start.join());
+        assertEquals(1, submitted.get());
+        assertFalse(reservation.startOnce(() -> true, () -> true).join());
+        verify(client, times(1)).claimStart(server, reservation.requestId(), token);
+    }
+
+    @Test void cancelledBeforeQueuedClaimNeverContactsCoordinator() throws Exception {
+        acquireHeld();
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        var start = reservation.startOnce(() -> true, () -> { fail("unexpected START"); return true; });
+        var cleanup = reservation.cancel();
+        assertFalse(cleanup.isDone());
+        runTask();
+        assertFalse(start.join());
+        verify(client, never()).claimStart(any(), any(), any());
+        runTask();
+        assertTrue(cleanup.join());
+    }
+
+    @Test void cancelledDuringClaimNeverSubmitsEvenWithGrant() throws Exception {
+        acquireHeld();
+        when(client.claimStart(server, reservation.requestId(), token)).thenAnswer(inv -> {
+            assertFalse(reservation.cancel().isDone());
+            return true;
+        });
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        var start = reservation.startOnce(() -> true, () -> { fail("unexpected START"); return true; });
+        runTask();
+        assertFalse(start.join());
+        runTask();
+        assertTrue(reservation.cancel().join());
+        verify(client, times(1)).claimStart(server, reservation.requestId(), token);
+    }
+
+    @Test void startDenialOrLostReplyNeverSubmitsOrRetries() throws Exception {
+        acquireHeld();
+        when(client.claimStart(server, reservation.requestId(), token)).thenThrow(new IOException("lost"));
+        var start = reservation.startOnce(() -> true, () -> { fail("unexpected START"); return true; });
+        runTask();
+        assertThrows(CompletionException.class, start::join);
+        assertFalse(reservation.startOnce(() -> true, () -> true).join());
+        verify(client, times(1)).claimStart(server, reservation.requestId(), token);
+    }
+
+    @Test void explicitStartDenialNeverSubmits() throws Exception {
+        acquireHeld();
+        when(client.claimStart(server, reservation.requestId(), token)).thenReturn(false);
+        var start = reservation.startOnce(() -> true, () -> { fail("unexpected START"); return true; });
+        runTask();
+        assertFalse(start.join());
+        assertFalse(reservation.startOnce(() -> true, () -> true).join());
+    }
+
+    @Test void cancellationAfterSubmissionCommitWaitsForReturn() throws Exception {
+        acquireHeld();
+        when(client.claimStart(server, reservation.requestId(), token)).thenReturn(true);
+        when(client.releaseAdmission(server, reservation.requestId(), token)).thenReturn(true);
+        var start = reservation.startOnce(() -> true, () -> {
+            assertFalse(reservation.cancel().isDone());
+            verify(client, never()).releaseAdmission(any(), any(), any());
+            return true;
+        });
+        runTask();
+        assertTrue(start.join());
+        runTask();
+        assertTrue(reservation.cancel().join());
+    }
+
     @Test void lostPinResponseCannotAuthorizeAndKnownTokenCanBeReleased() throws Exception {
         acquireHeld();
         when(client.pinAdmission(server, reservation.requestId(), token)).thenThrow(new IOException());

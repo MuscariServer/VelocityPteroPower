@@ -22,7 +22,9 @@ import java.util.UUID;
 
 /** Experimental blocking transport. Invoke only on a dedicated worker. */
 public final class PowerCoordinatorClient {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = new ObjectMapper()
+            .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+            .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private final URI base;
     private final String secret;
     private final HttpClient client;
@@ -92,6 +94,21 @@ public final class PowerCoordinatorClient {
             throw new IOException("Invalid coordinator lease duration");
         }
         return Optional.of(new Lease(token.asText(), remaining.longValue()));
+    }
+
+    /** One-shot claim, never retried or reconstructed from an uncertain response. */
+    public boolean claimStart(UUID server, UUID requestId, String token)
+            throws IOException, InterruptedException {
+        if (token == null || !token.matches("[0-9a-f]{32}")) {
+            throw new IllegalArgumentException("Invalid reservation token");
+        }
+        JsonNode result = post("/v1/admission/claim-start", Map.of(
+                "server_uuid", server.toString(), "request_id", requestId.toString(), "token", token));
+        JsonNode granted = result.get("granted");
+        if (result.size() != 1 || granted == null || !granted.isBoolean()) {
+            throw new IOException("Invalid coordinator START response");
+        }
+        return granted.booleanValue();
     }
 
     public boolean pinAdmission(UUID server, UUID requestId, String token)

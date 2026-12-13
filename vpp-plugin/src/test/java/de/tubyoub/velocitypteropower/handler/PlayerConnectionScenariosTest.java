@@ -1332,13 +1332,19 @@ class PlayerConnectionScenariosTest {
                 .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(admission));
         when(gate.isCurrentReservation(p.getUniqueId(), p, admission)).thenReturn(true);
         when(gate.claimDispatch(p.getUniqueId(), p, admission)).thenReturn(Optional.of(dispatch));
+        when(api.submitCoordinatedStart("srv-survival", backendUuid)).thenReturn(true);
+        when(gate.startOnce(eq(p.getUniqueId()), eq(p), eq(admission), any(), any()))
+                .thenAnswer(inv -> java.util.concurrent.CompletableFuture.completedFuture(
+                    ((java.util.function.BooleanSupplier) inv.getArgument(3)).getAsBoolean()
+                    && ((java.util.function.BooleanSupplier) inv.getArgument(4)).getAsBoolean()));
 
         var event = switchTo(p, survival, null);
         var continuation = mock(com.velocitypowered.api.event.Continuation.class);
         h.onServerPreConnectEvent(event).execute(continuation);
 
         verify(gate).acquire(settings, p.getUniqueId(), p, "survival");
-        verify(api, times(1)).powerServer("srv-survival", PowerSignal.START);
+        verify(api, times(1)).submitCoordinatedStart("srv-survival", backendUuid);
+        verify(api, never()).powerServer(anyString(), any());
         verifyNoInteractions(scheduler);
         verifyNoInteractions(continuation);
         assertThat(waiting.get("survival")).contains(p.getUniqueId());
@@ -1386,9 +1392,11 @@ class PlayerConnectionScenariosTest {
         when(plugin.getPanelRequestScheduler()).thenReturn(scheduler);
         var player = player("NoReservation");
         Method method = PlayerConnectionHandler.class.getDeclaredMethod(
-                "submitAdmittedPlayerPowerStart", Player.class, String.class, String.class);
+                "submitAdmittedPlayerPowerStart", Player.class, String.class, String.class, UUID.class);
         method.setAccessible(true);
-        assertThat((Boolean) method.invoke(h, player, "survival", "srv-survival")).isFalse();
+        assertThat(((java.util.concurrent.CompletableFuture<?>) method.invoke(h, player,
+                "survival", "srv-survival", UUID.randomUUID())).join()).isEqualTo(false);
+        verify(api, never()).submitCoordinatedStart(anyString(), any());
         verify(api, never()).powerServer(anyString(), any());
         verifyNoInteractions(scheduler);
     }

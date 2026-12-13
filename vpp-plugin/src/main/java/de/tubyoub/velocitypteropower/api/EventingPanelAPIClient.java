@@ -49,6 +49,13 @@ public class EventingPanelAPIClient implements PanelAPIClient {
     }
 
     @Override
+    public boolean submitCoordinatedStart(String serverId, java.util.UUID expectedUuid) {
+        // Do not permit addons to mutate a START into STOP, RESTART or KILL.
+        // The coordinated path is intentionally separate from the legacy event hook.
+        return delegate.submitCoordinatedStart(serverId, expectedUuid);
+    }
+
+    @Override
     public boolean isServerOnline(String serverName, String serverId) {
         return delegate.isServerOnline(serverName, serverId);
     }

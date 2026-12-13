@@ -250,6 +250,39 @@ public class PterodactylAPIClient extends AbstractPanelAPIClient {
      * @param signal   The power action (START, STOP, RESTART, KILL).
      */
     @Override
+    public boolean submitCoordinatedStart(String serverId, java.util.UUID expectedUuid) {
+        // Pterodactyl identifiers are the first eight characters of the UUID.
+        // Do not let a misconfigured alias send START to a different backend.
+        if (expectedUuid == null || serverId == null
+                || !serverId.equalsIgnoreCase(expectedUuid.toString().substring(0, 8))
+                || !rateLimitTracker.canMakeRequest()) return false;
+        rateLimitTracker.consumeOne();
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(configurationManager.getPterodactylUrl()
+                            + "api/client/servers/" + serverId + "/power"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Accept", "application/json")
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + configurationManager.getPterodactylApiKey())
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"signal\":\"start\"}"))
+                    .build();
+            // No application-level retry. HTTP 204 is not proof of Wings settlement.
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
+            rateLimitTracker.updateRateLimitInfo(response);
+            return response.statusCode() == 204;
+        } catch (InterruptedException error) {
+            rateLimitTracker.restoreOne();
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (IOException | RuntimeException error) {
+            rateLimitTracker.restoreOne();
+            logger.warn("Coordinated START response unconfirmed; no retry.");
+            return false;
+        }
+    }
+
+    @Override
     public void powerServer(String serverId, PowerSignal signal) {
         if (!rateLimitTracker.canMakeRequest()) {
             logger.warn(

@@ -1389,21 +1389,60 @@ public class PlayerConnectionHandler {
       if (plugin.getServerLifecycleManager() != null) {
         plugin.getServerLifecycleManager().cancelScheduledShutdown(serverName, "cold start requested by " + player.getUsername());
       }
-      if (!submitAdmittedPlayerPowerStart(player, serverName, serverId)) {
-        releaseObservedStartingState(serverName, claimedGeneration);
-        rejectConnection(event, player,
-            Component.text("Server start authorization is no longer available. Please try again."));
-        return null;
+      if (startupPowerSettings != null
+          && startupPowerSettings.mode() != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
+        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        return EventTask.withContinuation(continuation -> {
+          try {
+            submitAdmittedPlayerPowerStart(player, serverName, serverId, claimedGeneration)
+                .whenComplete((submitted, failure) -> {
+                  EventTask downstream = null;
+                  try {
+                    if (failure != null || !Boolean.TRUE.equals(submitted)
+                        || !isCurrentStartSession(player, serverName, claimedGeneration)) {
+                      releaseObservedStartingState(serverName, claimedGeneration);
+                      rejectConnection(event, player,
+                          Component.text("Server start was not confirmed. Please try again or contact an administrator."));
+                      cancelPendingAdmission(player, serverName, "START not confirmed");
+                    } else {
+                      recordColdStart(serverName, serverId);
+                      downstream = waitAfterColdStart(event, player, serverName, serverInfo, configuration);
+                    }
+                  } catch (RuntimeException error) {
+                    event.setResult(ServerPreConnectEvent.ServerResult.denied());
+                    releaseObservedStartingState(serverName, claimedGeneration);
+                    cancelPendingAdmission(player, serverName, "START handling failed");
+                  } finally {
+                    if (downstream == null) continuation.resume();
+                    else downstream.execute(continuation);
+                  }
+                });
+          } catch (RuntimeException error) {
+            releaseObservedStartingState(serverName, claimedGeneration);
+            rejectConnection(event, player, Component.text("Server start authorization is unavailable."));
+            cancelPendingAdmission(player, serverName, "START authorization failed");
+            continuation.resume();
+          }
+        });
       }
-      plugin.recordServerStartSignalSent();
-      try {
-        if (plugin.getServerGroupService() != null) {
-          plugin.getServerGroupService().startLinkedPeers(serverName);
-        }
-      } catch (Exception ignored) {}
-      scheduleInitialIdleCheck(serverName, serverId);
+      submitPlayerPowerStart(serverId);
+      recordColdStart(serverName, serverId);
     }
+    return waitAfterColdStart(event, player, serverName, serverInfo, configuration);
+  }
 
+  private void recordColdStart(String serverName, String serverId) {
+    plugin.recordServerStartSignalSent();
+    try {
+      if (plugin.getServerGroupService() != null) {
+        plugin.getServerGroupService().startLinkedPeers(serverName);
+      }
+    } catch (Exception ignored) {}
+    scheduleInitialIdleCheck(serverName, serverId);
+  }
+
+  private EventTask waitAfterColdStart(ServerPreConnectEvent event, Player player,
+      String serverName, PteroServerInfo serverInfo, boolean configuration) {
     if (configuration) return holdConfiguration(event, player, serverName, serverInfo);
     if (tryVirtualHolding(event, player, serverName, serverInfo)) return null;
     boolean useLimbo = configurationManager.isSendToLimboOnStart();
@@ -1959,31 +1998,37 @@ public class PlayerConnectionHandler {
     }
   }
 
-  /**
-   * A coordinated cold START must not escape into a local deferred queue that
-   * can outlive its admission. Recheck the exact session and reservation at
-   * submission. This does not prove termination of an in-flight Panel request.
-   */
-  private boolean submitAdmittedPlayerPowerStart(Player player, String alias, String serverId) {
-    if (startupPowerSettings == null
-        || startupPowerSettings.mode()
-            == de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
-      submitPlayerPowerStart(serverId);
-      return true;
+  /** Exact live session, current local startup generation and admission. */
+  private boolean isCurrentStartSession(Player player, String alias, UUID generation) {
+    PendingAdmission pending = pendingAdmissions.get(player.getUniqueId());
+    return generation != null && generation.equals(plugin.getStartingServerGenerations().get(alias))
+        && startingServers.contains(alias)
+        && startupPowerSettings != null
+        && startupPowerSettings.mode() == de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
+        && admissionGate != null && pending != null && pending.owner() == player
+        && pending.target().equalsIgnoreCase(alias)
+        && hasVirtualPostLoginAdmission(player)
+        && admissionGate.isCurrentReservation(player.getUniqueId(), player, pending.result());
+  }
+
+  private java.util.concurrent.CompletableFuture<Boolean> submitAdmittedPlayerPowerStart(
+      Player player, String alias, String serverId, UUID generation) {
+    if (!isCurrentStartSession(player, alias, generation) || !rateLimitTracker.canMakeRequest()) {
+      return java.util.concurrent.CompletableFuture.completedFuture(false);
     }
     PendingAdmission pending = pendingAdmissions.get(player.getUniqueId());
-    if (startupPowerSettings.mode()
-            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
-        || admissionGate == null || pending == null || pending.owner() != player
-        || !pending.target().equalsIgnoreCase(alias)
-        || !hasVirtualPostLoginAdmission(player)
-        || !admissionGate.isCurrentReservation(player.getUniqueId(), player, pending.result())
-        || !rateLimitTracker.canMakeRequest()) {
-      return false;
+    if (pending == null || pending.result().entry() == null) {
+      return java.util.concurrent.CompletableFuture.completedFuture(false);
     }
-    // Direct, non-queued submission in coordinated mode. No automatic retry.
-    apiClient.powerServer(serverId, PowerSignal.START);
-    return true;
+    UUID expected = startupPowerSettings.serverUuid(alias).orElse(null);
+    if (expected == null || !expected.equals(pending.result().entry().server())) {
+      return java.util.concurrent.CompletableFuture.completedFuture(false);
+    }
+    return admissionGate.startOnce(player.getUniqueId(), player, pending.result(),
+        () -> pendingAdmissions.get(player.getUniqueId()) == pending
+            && isCurrentStartSession(player, alias, generation)
+            && rateLimitTracker.canMakeRequest(),
+        () -> apiClient.submitCoordinatedStart(serverId, expected));
   }
 
   /** Legacy cold-start power signals use the PLAYER priority lane. */

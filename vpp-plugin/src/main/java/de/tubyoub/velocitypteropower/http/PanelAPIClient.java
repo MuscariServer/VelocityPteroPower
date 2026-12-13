@@ -18,6 +18,15 @@ public interface PanelAPIClient {
      * @param signal   The power action to perform (START, STOP, RESTART, KILL).
      */
     void powerServer(String serverId, PowerSignal signal);
+
+    /**
+     * Dedicated coordinated START transport. Unsupported implementations fail
+     * closed rather than falling back to legacy power signals.
+     * True means the Panel acknowledged submission, not terminal execution.
+     */
+    default boolean submitCoordinatedStart(String serverId, java.util.UUID expectedUuid) {
+        return false;
+    }
     /**
      * Checks if a server is currently online and running according to the configured method.
      * This might involve pinging the server via Velocity or querying the Panel API.

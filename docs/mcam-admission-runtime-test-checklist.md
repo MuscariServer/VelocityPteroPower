@@ -147,3 +147,28 @@ rate limit are checked again at submission. This removes locally deferred START
 work, not the possibility of a previously dispatched ambiguous Panel request.
 A distributed START ownership/terminal-proof protocol is still required before
 claiming exactly-once or production-safe power control across proxies.
+
+## R09-12B: one-shot coordinated player START
+
+The exact reservation must obtain a separate authenticated claim-start grant
+from MCAM before the player path submits START. The event is held denied while
+that RPC runs on the coordinator worker; no legacy Panel request queue or
+retry. A missing endpoint, malformed response, explicit denial, lost response,
+expired lease, cancelled or replaced session, or stale local startup generation
+cannot authorize a new submission. Local cancellation before the submission
+commit prevents the call; cancellation after commitment cannot revoke an
+in-flight HTTP operation and defers lease cleanup until the call returns.
+The coordinator's separate durable START intent remains even after release.
+
+Only the Pterodactyl transport is enabled for this experimental path. Its
+configured identifier must match the first eight characters of the explicitly
+mapped full UUID. The mapping and Panel identity must be independently verified
+before deployment. Other transports fail closed; legacy behavior is unchanged.
+Dedicated START transport bypasses the mutable addon power-signal event to
+prevent rewriting START into another power signal. Route/maintenance controls
+still run before START; external addons/admin power paths must be fenced.
+HTTP 204 means acknowledgement, not proof of Wings completion. No application
+retry or fallback after any result, including 204. No automatic MCAM START
+intent release yet. Do not mix old proxies, or enable real STOP/START until
+terminal settlement and live integration are qualified. Production AERO stays
+untouched.

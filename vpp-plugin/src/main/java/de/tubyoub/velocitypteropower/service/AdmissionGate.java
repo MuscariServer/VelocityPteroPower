@@ -107,6 +107,14 @@ public final class AdmissionGate {
                 && result.entry().reservation().isUsable();
     }
 
+    /** One-shot cold START for the exact admitted session; the worker owns the RPC. */
+    public CompletableFuture<Boolean> startOnce(UUID player, Object owner, Result result,
+            java.util.function.BooleanSupplier eligible, java.util.function.BooleanSupplier submit) {
+        if (!isCurrentReservation(player, owner, result)) return CompletableFuture.completedFuture(false);
+        return result.entry().reservation().startOnce(
+                () -> isCurrentReservation(player, owner, result) && eligible.getAsBoolean(), submit);
+    }
+
     /** Persist protection for the exact live reservation before dispatch. */
     public CompletableFuture<Boolean> pinForDispatch(UUID player, Object owner, Result result) {
         if (!isCurrentReservation(player, owner, result)) return CompletableFuture.completedFuture(false);
