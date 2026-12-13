@@ -1374,7 +1374,12 @@ public class PlayerConnectionHandler {
       logger.info("Previous start of '{}' was abandoned (panel reports offline). Starting again.", serverName);
     }
     // Claim the start atomically, including against the capacity watcher.
-    if (claimStartingState(serverName, player.getUniqueId())) {
+    final UUID claimedGeneration;
+    synchronized (startingServers) {
+      claimedGeneration = claimStartingState(serverName, player.getUniqueId())
+          ? plugin.getStartingServerGenerations().get(serverName) : null;
+    }
+    if (claimedGeneration != null) {
       logger.info(
           "Attempting to start server '{}' ({}) for player {}",
           serverName,
@@ -1384,7 +1389,12 @@ public class PlayerConnectionHandler {
       if (plugin.getServerLifecycleManager() != null) {
         plugin.getServerLifecycleManager().cancelScheduledShutdown(serverName, "cold start requested by " + player.getUsername());
       }
-      submitPlayerPowerStart(serverId);
+      if (!submitAdmittedPlayerPowerStart(player, serverName, serverId)) {
+        releaseObservedStartingState(serverName, claimedGeneration);
+        rejectConnection(event, player,
+            Component.text("Server start authorization is no longer available. Please try again."));
+        return null;
+      }
       plugin.recordServerStartSignalSent();
       try {
         if (plugin.getServerGroupService() != null) {
@@ -1949,7 +1959,34 @@ public class PlayerConnectionHandler {
     }
   }
 
-  /** Cold-start power signals go through the PLAYER lane so BACKGROUND work cannot starve them. */
+  /**
+   * A coordinated cold START must not escape into a local deferred queue that
+   * can outlive its admission. Recheck the exact session and reservation at
+   * submission. This does not prove termination of an in-flight Panel request.
+   */
+  private boolean submitAdmittedPlayerPowerStart(Player player, String alias, String serverId) {
+    if (startupPowerSettings == null
+        || startupPowerSettings.mode()
+            == de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
+      submitPlayerPowerStart(serverId);
+      return true;
+    }
+    PendingAdmission pending = pendingAdmissions.get(player.getUniqueId());
+    if (startupPowerSettings.mode()
+            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED
+        || admissionGate == null || pending == null || pending.owner() != player
+        || !pending.target().equalsIgnoreCase(alias)
+        || !hasVirtualPostLoginAdmission(player)
+        || !admissionGate.isCurrentReservation(player.getUniqueId(), player, pending.result())
+        || !rateLimitTracker.canMakeRequest()) {
+      return false;
+    }
+    // Direct, non-queued submission in coordinated mode. No automatic retry.
+    apiClient.powerServer(serverId, PowerSignal.START);
+    return true;
+  }
+
+  /** Legacy cold-start power signals use the PLAYER priority lane. */
   private void submitPlayerPowerStart(String serverId) {
     var scheduler = plugin.getPanelRequestScheduler();
     if (scheduler != null) {

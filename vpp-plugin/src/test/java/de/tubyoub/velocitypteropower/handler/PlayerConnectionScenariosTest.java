@@ -1326,6 +1326,8 @@ class PlayerConnectionScenariosTest {
         when(dispatch.finish()).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(true));
         var h = coordinatedConfigurationHandler(gate, settings);
         var p = configurationPlayer(h, "CoordinatedConfigAlice");
+        var scheduler = mock(de.tubyoub.velocitypteropower.util.PanelRequestScheduler.class);
+        when(plugin.getPanelRequestScheduler()).thenReturn(scheduler);
         when(gate.acquire(settings, p.getUniqueId(), p, "survival"))
                 .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(admission));
         when(gate.isCurrentReservation(p.getUniqueId(), p, admission)).thenReturn(true);
@@ -1337,6 +1339,7 @@ class PlayerConnectionScenariosTest {
 
         verify(gate).acquire(settings, p.getUniqueId(), p, "survival");
         verify(api, times(1)).powerServer("srv-survival", PowerSignal.START);
+        verifyNoInteractions(scheduler);
         verifyNoInteractions(continuation);
         assertThat(waiting.get("survival")).contains(p.getUniqueId());
 
@@ -1370,6 +1373,24 @@ class PlayerConnectionScenariosTest {
         h.onVirtualBackendConnected(postConnect);
         verify(dispatch).finish();
         assertThat(h.isSafeToIdleStop("survival")).isFalse();
+    }
+
+    @Test
+    void coordinatedStartWithoutCurrentReservationNeverQueuesPower() throws Exception {
+        var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(
+                de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED);
+        var gate = mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class);
+        var h = new PlayerConnectionHandler(proxy, plugin, gate, settings);
+        var scheduler = mock(de.tubyoub.velocitypteropower.util.PanelRequestScheduler.class);
+        when(plugin.getPanelRequestScheduler()).thenReturn(scheduler);
+        var player = player("NoReservation");
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "submitAdmittedPlayerPowerStart", Player.class, String.class, String.class);
+        method.setAccessible(true);
+        assertThat((Boolean) method.invoke(h, player, "survival", "srv-survival")).isFalse();
+        verify(api, never()).powerServer(anyString(), any());
+        verifyNoInteractions(scheduler);
     }
 
     @Test

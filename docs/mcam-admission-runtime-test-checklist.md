@@ -140,3 +140,10 @@ operationally. This does not establish distributed exactly-once cold START
 across proxies or prove live Velocity/MCAM deployment compatibility. All
 proxies must share the same coordinator with correct UUID mapping. No live
 power operation or release publication is part of this change.
+
+Coordinated player cold START uses immediate local submission rather than the
+legacy rate-limit scheduler queue. The exact current admission/session and
+rate limit are checked again at submission. This removes locally deferred START
+work, not the possibility of a previously dispatched ambiguous Panel request.
+A distributed START ownership/terminal-proof protocol is still required before
+claiming exactly-once or production-safe power control across proxies.
