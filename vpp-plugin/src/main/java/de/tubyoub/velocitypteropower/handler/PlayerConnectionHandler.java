@@ -1391,27 +1391,40 @@ public class PlayerConnectionHandler {
       }
       if (startupPowerSettings != null
           && startupPowerSettings.mode() != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) {
-        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        PendingAdmission startAdmission = pendingAdmissions.get(player.getUniqueId());
+        var pausedResult = ServerPreConnectEvent.ServerResult.denied();
+        event.setResult(pausedResult);
         return EventTask.withContinuation(continuation -> {
           try {
+            if (pendingAdmissions.get(player.getUniqueId()) != startAdmission
+                || event.getResult() != pausedResult) {
+              releaseObservedStartingState(serverName, claimedGeneration);
+              event.setResult(ServerPreConnectEvent.ServerResult.denied());
+              cancelExactStartAdmission(player, startAdmission);
+              continuation.resume();
+              return;
+            }
             submitAdmittedPlayerPowerStart(player, serverName, serverId, claimedGeneration)
                 .whenComplete((submitted, failure) -> {
                   EventTask downstream = null;
                   try {
                     if (failure != null || !Boolean.TRUE.equals(submitted)
+                        || pendingAdmissions.get(player.getUniqueId()) != startAdmission
+                        || event.getResult() != pausedResult
                         || !isCurrentStartSession(player, serverName, claimedGeneration)) {
                       releaseObservedStartingState(serverName, claimedGeneration);
                       rejectConnection(event, player,
                           Component.text("Server start was not confirmed. Please try again or contact an administrator."));
-                      cancelPendingAdmission(player, serverName, "START not confirmed");
+                      cancelExactStartAdmission(player, startAdmission);
                     } else {
+                      event.setResult(ServerPreConnectEvent.ServerResult.allowed(event.getOriginalServer()));
                       recordColdStart(serverName, serverId);
                       downstream = waitAfterColdStart(event, player, serverName, serverInfo, configuration);
                     }
                   } catch (RuntimeException error) {
                     event.setResult(ServerPreConnectEvent.ServerResult.denied());
                     releaseObservedStartingState(serverName, claimedGeneration);
-                    cancelPendingAdmission(player, serverName, "START handling failed");
+                    cancelExactStartAdmission(player, startAdmission);
                   } finally {
                     if (downstream == null) continuation.resume();
                     else downstream.execute(continuation);
@@ -1420,7 +1433,7 @@ public class PlayerConnectionHandler {
           } catch (RuntimeException error) {
             releaseObservedStartingState(serverName, claimedGeneration);
             rejectConnection(event, player, Component.text("Server start authorization is unavailable."));
-            cancelPendingAdmission(player, serverName, "START authorization failed");
+            cancelExactStartAdmission(player, startAdmission);
             continuation.resume();
           }
         });
@@ -2021,7 +2034,8 @@ public class PlayerConnectionHandler {
       return java.util.concurrent.CompletableFuture.completedFuture(false);
     }
     UUID expected = startupPowerSettings.serverUuid(alias).orElse(null);
-    if (expected == null || !expected.equals(pending.result().entry().server())) {
+    if (expected == null || !expected.equals(pending.result().entry().server())
+        || !apiClient.supportsCoordinatedStart(serverId, expected)) {
       return java.util.concurrent.CompletableFuture.completedFuture(false);
     }
     return admissionGate.startOnce(player.getUniqueId(), player, pending.result(),
@@ -2029,6 +2043,24 @@ public class PlayerConnectionHandler {
             && isCurrentStartSession(player, alias, generation)
             && rateLimitTracker.canMakeRequest(),
         () -> apiClient.submitCoordinatedStart(serverId, expected));
+  }
+
+  /** Cleanup the captured attempt only, never a replacement admission. */
+  private void cancelExactStartAdmission(Player player, PendingAdmission pending) {
+    if (pending == null || pending.owner() != player || admissionGate == null
+        || pendingAdmissions.get(player.getUniqueId()) != pending) return;
+    try {
+      admissionGate.cancelAttempt(player.getUniqueId(), player, pending.result())
+          .whenComplete((released, failure) -> {
+            if (failure == null && Boolean.TRUE.equals(released)) {
+              pendingAdmissions.remove(player.getUniqueId(), pending);
+            } else {
+              logger.warn("START admission cleanup not confirmed for {}", player.getUniqueId());
+            }
+          });
+    } catch (RuntimeException failure) {
+      logger.warn("START admission cleanup failed for {}", player.getUniqueId());
+    }
   }
 
   /** Legacy cold-start power signals use the PLAYER priority lane. */

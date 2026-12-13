@@ -24,6 +24,10 @@ public interface PanelAPIClient {
      * closed rather than falling back to legacy power signals.
      * True means the Panel acknowledged submission, not terminal execution.
      */
+    default boolean supportsCoordinatedStart(String serverId, java.util.UUID expectedUuid) {
+        return false;
+    }
+
     default boolean submitCoordinatedStart(String serverId, java.util.UUID expectedUuid) {
         return false;
     }

@@ -250,12 +250,16 @@ public class PterodactylAPIClient extends AbstractPanelAPIClient {
      * @param signal   The power action (START, STOP, RESTART, KILL).
      */
     @Override
+    public boolean supportsCoordinatedStart(String serverId, java.util.UUID expectedUuid) {
+        // Reject mismatched or unsupported identifiers before claiming a grant.
+        return expectedUuid != null && serverId != null
+                && serverId.equals(expectedUuid.toString().substring(0, 8));
+    }
+
+    @Override
     public boolean submitCoordinatedStart(String serverId, java.util.UUID expectedUuid) {
-        // Pterodactyl identifiers are the first eight characters of the UUID.
-        // Do not let a misconfigured alias send START to a different backend.
-        if (expectedUuid == null || serverId == null
-                || !serverId.equalsIgnoreCase(expectedUuid.toString().substring(0, 8))
-                || !rateLimitTracker.canMakeRequest()) return false;
+        if (!supportsCoordinatedStart(serverId, expectedUuid)
+                || !rateLimitTracker.canMakeRequest() || Thread.currentThread().isInterrupted()) return false;
         rateLimitTracker.consumeOne();
         try {
             HttpRequest request = HttpRequest.newBuilder()
@@ -268,14 +272,20 @@ public class PterodactylAPIClient extends AbstractPanelAPIClient {
                     .POST(HttpRequest.BodyPublishers.ofString("{\"signal\":\"start\"}"))
                     .build();
             // No application-level retry. HTTP 204 is not proof of Wings settlement.
-            var response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
-            rateLimitTracker.updateRateLimitInfo(response);
-            return response.statusCode() == 204;
+            var pending = httpClient.sendAsync(request, HttpResponse.BodyHandlers.discarding());
+            try {
+                var response = pending.get(10, TimeUnit.SECONDS);
+                rateLimitTracker.updateRateLimitInfo(response);
+                return response.statusCode() == 204;
+            } catch (TimeoutException | InterruptedException error) {
+                pending.cancel(true);
+                throw error;
+            }
         } catch (InterruptedException error) {
             rateLimitTracker.restoreOne();
             Thread.currentThread().interrupt();
             return false;
-        } catch (IOException | RuntimeException error) {
+        } catch (ExecutionException | TimeoutException | RuntimeException error) {
             rateLimitTracker.restoreOne();
             logger.warn("Coordinated START response unconfirmed; no retry.");
             return false;

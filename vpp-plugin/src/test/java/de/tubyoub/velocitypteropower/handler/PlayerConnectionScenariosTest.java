@@ -1332,6 +1332,7 @@ class PlayerConnectionScenariosTest {
                 .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(admission));
         when(gate.isCurrentReservation(p.getUniqueId(), p, admission)).thenReturn(true);
         when(gate.claimDispatch(p.getUniqueId(), p, admission)).thenReturn(Optional.of(dispatch));
+        when(api.supportsCoordinatedStart("srv-survival", backendUuid)).thenReturn(true);
         when(api.submitCoordinatedStart("srv-survival", backendUuid)).thenReturn(true);
         when(gate.startOnce(eq(p.getUniqueId()), eq(p), eq(admission), any(), any()))
                 .thenAnswer(inv -> java.util.concurrent.CompletableFuture.completedFuture(
@@ -1379,6 +1380,42 @@ class PlayerConnectionScenariosTest {
         h.onVirtualBackendConnected(postConnect);
         verify(dispatch).finish();
         assertThat(h.isSafeToIdleStop("survival")).isFalse();
+    }
+
+    @Test
+    void deniedCoordinatedStartDoesNotQueueOrSendPanelPower() {
+        var gate = mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class);
+        var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(
+                de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED);
+        UUID backendUuid = UUID.randomUUID();
+        when(settings.serverUuid("survival")).thenReturn(Optional.of(backendUuid));
+        var entry = mock(de.tubyoub.velocitypteropower.service.AdmissionRegistry.Entry.class);
+        when(entry.server()).thenReturn(backendUuid);
+        var admission = new de.tubyoub.velocitypteropower.service.AdmissionGate.Result(
+                de.tubyoub.velocitypteropower.service.AdmissionGate.Decision.RESERVED, entry);
+        var h = coordinatedConfigurationHandler(gate, settings);
+        var p = configurationPlayer(h, "DeniedStart");
+        when(gate.acquire(settings, p.getUniqueId(), p, "survival"))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(admission));
+        when(gate.isCurrentReservation(p.getUniqueId(), p, admission)).thenReturn(true);
+        when(gate.cancelAttempt(p.getUniqueId(), p, admission))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(true));
+        when(api.supportsCoordinatedStart("srv-survival", backendUuid)).thenReturn(true);
+        var grant = new java.util.concurrent.CompletableFuture<Boolean>();
+        when(gate.startOnce(eq(p.getUniqueId()), eq(p), eq(admission), any(), any())).thenReturn(grant);
+        var event = switchTo(p, survival, null);
+        var continuation = mock(com.velocitypowered.api.event.Continuation.class);
+        h.onServerPreConnectEvent(event).execute(continuation);
+        assertThat(event.getResult().isAllowed()).isFalse();
+        verifyNoInteractions(continuation);
+        grant.complete(false);
+        verify(continuation).resume();
+        verify(gate).cancelAttempt(p.getUniqueId(), p, admission);
+        verify(api, never()).submitCoordinatedStart(anyString(), any());
+        verify(api, never()).powerServer(anyString(), any());
+        assertThat(starting).isEmpty();
+        assertThat(waiting).doesNotContainKey("survival");
     }
 
     @Test

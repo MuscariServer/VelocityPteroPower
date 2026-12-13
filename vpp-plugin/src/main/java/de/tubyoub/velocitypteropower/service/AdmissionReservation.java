@@ -136,11 +136,11 @@ public final class AdmissionReservation {
             return CompletableFuture.supplyAsync(() -> {
                 try {
                     synchronized (this) {
-                        if (!isUsable() || !eligible.getAsBoolean()) return false;
+                        if (Thread.currentThread().isInterrupted() || !isUsable() || !eligible.getAsBoolean()) return false;
                     }
                     if (!client.claimStart(server, requestId, heldToken)) return false;
                     synchronized (this) {
-                        if (!isUsable() || !eligible.getAsBoolean()) return false;
+                        if (Thread.currentThread().isInterrupted() || !isUsable() || !eligible.getAsBoolean()) return false;
                         // Submission commits here, mutually exclusive with cancel().
                         // No further queue or retry after this point.
                     }

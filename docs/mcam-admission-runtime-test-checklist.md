@@ -172,3 +172,9 @@ retry or fallback after any result, including 204. No automatic MCAM START
 intent release yet. Do not mix old proxies, or enable real STOP/START until
 terminal settlement and live integration are qualified. Production AERO stays
 untouched.
+
+Unsupported Panel transports or mismatched short identifiers are rejected before
+claiming START ownership. Pterodactyl START uses a bounded ten-second HTTP wait;
+interrupt or timeout cancels the client wait, not the remote Panel operation.
+The short identifier check is not a live Panel UUID attestation. A correct,
+unchanged mapping and fenced external operations remain prerequisites.
