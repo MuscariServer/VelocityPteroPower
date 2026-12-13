@@ -83,6 +83,26 @@ class AdmissionGateTest {
         assertEquals(0, registry.outstandingCount());
     }
 
+    @Test void shutdownFaultIsTerminalDenialAndAllowsFreshAttemptOnly() throws Exception {
+        when(client.acquireAdmission(eq(server), any(UUID.class)))
+                .thenThrow(new PowerCoordinatorClient.ShutdownFaultDenied())
+                .thenReturn(Optional.of(new PowerCoordinatorClient.Lease("a".repeat(32), 900_000)));
+        var settings = enabled();
+        var first = gate.acquire(settings, player, owner, "survival");
+        tasks.remove().run();
+        assertEquals(SHUTDOWN_FAULT, first.join().decision());
+        assertNull(first.join().entry());
+        assertEquals(0, registry.outstandingCount());
+        verify(client, never()).pinAdmission(any(), any(), any());
+        verify(client, never()).releaseAdmission(any(), any(), any());
+        var fresh = gate.acquire(settings, player, owner, "survival");
+        tasks.remove().run();
+        assertEquals(RESERVED, fresh.join().decision());
+        var ids = org.mockito.ArgumentCaptor.forClass(UUID.class);
+        verify(client, times(2)).acquireAdmission(eq(server), ids.capture());
+        assertNotEquals(ids.getAllValues().get(0), ids.getAllValues().get(1));
+    }
+
     @Test void transportFailureRetainsUncertainEntry() throws Exception {
         when(client.acquireAdmission(eq(server), any(UUID.class))).thenThrow(new IOException());
         var settings = enabled();

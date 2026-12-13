@@ -639,8 +639,12 @@ public class PlayerConnectionHandler {
             logger.warn("Admission denied for {} -> {}: {}",
                 player.getUsername(), targetName,
                 result == null ? "missing result" : result.decision());
-            rejectConnection(event, player,
-                Component.text("The server is temporarily unavailable. Please reconnect."));
+            // Keep an existing lobby/backend connection, without scheduling
+            // a cold start or a holding transfer for a denied reservation.
+            Component message = result != null && result.decision() == AdmissionGate.Decision.SHUTDOWN_FAULT
+                ? Component.text("Server recovery is required. Please wait for an administrator, then try again.")
+                : Component.text("The server is temporarily unavailable. Please reconnect.");
+            rejectConnection(event, player, message);
             if (result != null && result.entry() != null
                 && result.decision() != AdmissionGate.Decision.UNCERTAIN) {
               admissionGate.cancelAttempt(player.getUniqueId(), player, result)
@@ -1881,6 +1885,11 @@ public class PlayerConnectionHandler {
   }
 
   private boolean tryStartWhenCapacityAllows(String serverName, PteroServerInfo serverInfo) {
+    // A capacity watcher has no independently verified admission for START.
+    // Never auto-retry a coordinated target from this background path.
+    if (startupPowerSettings != null
+        && startupPowerSettings.mode()
+            != de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.DISABLED) return false;
     if (plugin.getMaintenanceCoordinator() != null
         && plugin.getMaintenanceCoordinator().isBlocked(serverName)) {
       return false;

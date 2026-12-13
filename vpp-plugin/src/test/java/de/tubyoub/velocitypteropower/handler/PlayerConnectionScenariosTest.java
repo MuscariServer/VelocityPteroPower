@@ -1266,6 +1266,51 @@ class PlayerConnectionScenariosTest {
 
 
     @Test
+    void shutdownFaultKeepsExistingLobbyAndDisplaysRecoveryMessage() {
+        var gate = mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class);
+        var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(
+                de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED);
+        var player = player("FaultLobbyAlice");
+        var connection = mock(ServerConnection.class);
+        when(connection.getServer()).thenReturn(lobby);
+        when(player.getCurrentServer()).thenReturn(Optional.of(connection));
+        when(gate.acquire(settings, player.getUniqueId(), player, "survival"))
+                .thenReturn(CompletableFuture.completedFuture(new de.tubyoub.velocitypteropower.service.AdmissionGate.Result(
+                        de.tubyoub.velocitypteropower.service.AdmissionGate.Decision.SHUTDOWN_FAULT, null)));
+        var h = new PlayerConnectionHandler(proxy, plugin, gate, settings);
+        var login = mock(com.velocitypowered.api.event.connection.PostLoginEvent.class);
+        when(login.getPlayer()).thenReturn(player);
+        h.onVirtualPostLogin(login);
+        var event = switchTo(player, survival, lobby);
+        var continuation = mock(com.velocitypowered.api.event.Continuation.class);
+        h.onServerPreConnectEvent(event).execute(continuation);
+        assertThat(event.getResult().isAllowed()).isFalse();
+        verify(player).sendMessage(Component.text("Server recovery is required. Please wait for an administrator, then try again."));
+        verify(player, never()).disconnect(any(Component.class));
+        verify(player, never()).createConnectionRequest(any());
+        verify(api, never()).powerServer(anyString(), any());
+        verify(gate, never()).claimDispatch(any(), any(), any());
+        assertThat(waiting).isEmpty();
+        verify(continuation).resume();
+    }
+
+    @Test
+    void coordinatedCapacityWatcherCannotIssueUnreservedStart() throws Exception {
+        var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);
+        when(settings.mode()).thenReturn(
+                de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.Mode.ENABLED);
+        var h = new PlayerConnectionHandler(proxy, plugin,
+                mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class), settings);
+        Method method = PlayerConnectionHandler.class.getDeclaredMethod(
+                "tryStartWhenCapacityAllows", String.class, PteroServerInfo.class);
+        method.setAccessible(true);
+        assertThat((Boolean) method.invoke(h, "survival", servers.get("survival"))).isFalse();
+        verify(api, never()).powerServer(anyString(), any());
+        assertThat(starting).isEmpty();
+    }
+
+    @Test
     void powerCoordinatorReservationSpansConfigurationHoldingAndBackendJoin() {
         var gate = mock(de.tubyoub.velocitypteropower.service.AdmissionGate.class);
         var settings = mock(de.tubyoub.velocitypteropower.service.PowerCoordinatorSettings.class);

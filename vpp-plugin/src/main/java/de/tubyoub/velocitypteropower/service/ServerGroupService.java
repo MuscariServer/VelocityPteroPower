@@ -90,6 +90,8 @@ public class ServerGroupService {
      * Does not add peers to the player's wait queue.
      */
     public void startLinkedPeers(String serverName) {
+        // A reservation for the requested server does not protect a peer.
+        if (plugin.isAutomaticShutdownDelegated()) return;
         PanelAPIClient api = plugin.getApiClient();
         Map<String, PteroServerInfo> map = plugin.getServerInfoMap();
         if (api == null || map == null) return;

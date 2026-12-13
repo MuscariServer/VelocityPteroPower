@@ -203,6 +203,14 @@ class ServerLifecycleManagerTest {
     }
 
     @Test
+    void coordinatedAlwaysOnlineKeeperCannotScheduleUnreservedStart() {
+        when(plugin.isAutomaticShutdownDelegated()).thenReturn(true);
+        ServerLifecycleManager mgr = new ServerLifecycleManager(proxy, plugin);
+        mgr.scheduleAlwaysOnlineMaintenance();
+        verifyNoInteractions(apiClient, scheduler);
+    }
+
+    @Test
     void delegatedShutdownSuppressesPreviouslyScheduledStopAndRetry() {
         when(apiClient.isServerOnline("survival", "srv-1")).thenReturn(true);
         when(apiClient.isServerEmpty("survival")).thenReturn(true);

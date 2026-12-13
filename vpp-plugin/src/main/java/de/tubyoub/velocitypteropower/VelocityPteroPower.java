@@ -227,8 +227,9 @@ public class VelocityPteroPower {
         this.serverLifecycleManager.scheduleAlwaysOnlineMaintenance();
         // Trigger an immediate always-online enforcement once at startup
         var always = configurationManager.getAlwaysOnlineList();
-        if (always != null && !always.isEmpty()) {
+        if (!isAutomaticShutdownDelegated() && always != null && !always.isEmpty()) {
             proxyServer.getScheduler().buildTask(this, () -> {
+                if (isAutomaticShutdownDelegated()) return;
                 try {
                     for (String name : always) {
                         PteroServerInfo info = serverInfoMap.get(name);

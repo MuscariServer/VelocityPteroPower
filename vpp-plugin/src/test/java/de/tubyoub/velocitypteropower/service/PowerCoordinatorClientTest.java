@@ -83,6 +83,29 @@ class PowerCoordinatorClientTest {
         assertTrue(client.acquireAdmission(serverId, requestId).isEmpty());
     }
 
+    @Test void explicitFaultDenialIsDistinctFromGenericDenial() throws Exception {
+        response = "{\"token\":null,\"reason\":\"SHUTDOWN_FAULT\"}";
+        assertThrows(PowerCoordinatorClient.ShutdownFaultDenied.class,
+                () -> client.acquireAdmission(serverId, requestId));
+        response = "{\"token\":null,\"reason\":\"FUTURE_UNKNOWN_REASON\"}";
+        assertTrue(client.acquireAdmission(serverId, requestId).isEmpty());
+        response = "{\"token\":\"" + TOKEN + "\",\"remaining_ms\":900000,\"reason\":\"SHUTDOWN_FAULT\"}";
+        assertThrows(IOException.class, () -> client.acquireAdmission(serverId, requestId));
+    }
+
+    @Test void twoProxyTransportsRequireNewLeaseAfterRecovery() throws Exception {
+        var second = new PowerCoordinatorClient(uri, SECRET);
+        response = "{\"token\":null,\"reason\":\"SHUTDOWN_FAULT\"}";
+        assertThrows(PowerCoordinatorClient.ShutdownFaultDenied.class,
+                () -> client.acquireAdmission(serverId, UUID.randomUUID()));
+        assertThrows(PowerCoordinatorClient.ShutdownFaultDenied.class,
+                () -> second.acquireAdmission(serverId, UUID.randomUUID()));
+        response = "{\"token\":\"" + TOKEN + "\",\"remaining_ms\":900000}";
+        assertTrue(client.acquireAdmission(serverId, UUID.randomUUID()).isPresent());
+        assertTrue(second.acquireAdmission(serverId, UUID.randomUUID()).isPresent());
+        assertEquals(4, calls.get());
+    }
+
     @Test void releaseSendsMatchingToken() throws Exception {
         response = "{\"released\":true}";
         assertTrue(client.releaseAdmission(serverId, requestId, TOKEN));

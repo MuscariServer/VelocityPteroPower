@@ -116,3 +116,27 @@ A replacement authenticated connection may abandon a previous locally UNCERTAIN 
 ## Durable dispatch protection
 
 Before a new backend dispatch, the final pre-connect event must pause and obtain an authenticated MCAM `/v1/admission/pin` acknowledgement. The event remains denied until confirmation and exact-session revalidation. Pinned entries survive TTL expiry and MCAM restart. A lost pin acknowledgement never authorizes a connection; the known token can be released if no dispatch began. If release is uncertain after an actual dispatch, the durable pin must not expire. Verify that restart and elapsed TTL do not permit STOP, then confirm normal backend arrival removes the pin. Recovery of orphaned pins after a proxy crash requires separate operator reconciliation; never delete the state file or downgrade it. Real STOP remains disabled.
+
+## Fault denial and background start policy
+
+The MCAM acquire response may contain `{"token":null,"reason":"SHUTDOWN_FAULT"}`.
+This is an explicit denial (no reservation), not a transport failure. VPP
+shows a fixed recovery message without exposing raw errors. A player already
+on a lobby/backend remains there; an initial login without a backend is denied
+with the message, not redirected through an unreserved backend. No automatic
+retry/START/holding transfer is scheduled by this denial. A new connection
+attempt after administrator recovery must obtain a fresh admission. Older MCAM
+null-token responses retain the generic denial; older VPP clients still deny.
+
+When coordination is requested, unreserved background starts (always-online
+keeper, lobby/limbo scaling, linked peers and capacity-watcher retries) are
+suppressed, including invalid coordination configuration. Prestart independent
+holding infrastructure under a separately approved operating procedure; no
+automatic start fallback is authorized. This is a conservative functional
+restriction until each such path can acquire its own durable protection.
+Explicit admin commands, external Panel operations, direct backend access,
+third-party addons and previously in-flight operations must still be fenced
+operationally. This does not establish distributed exactly-once cold START
+across proxies or prove live Velocity/MCAM deployment compatibility. All
+proxies must share the same coordinator with correct UUID mapping. No live
+power operation or release publication is part of this change.

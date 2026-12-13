@@ -5,11 +5,11 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
-/** Experimental admission decision helper; not yet wired into Velocity events. */
+/** Admission decisions for coordinated Velocity events. */
 public final class AdmissionGate {
     public enum Decision {
         LEGACY, RESERVED, INVALID_CONFIGURATION, UNKNOWN_SERVER,
-        OUTSTANDING_ATTEMPT, DENIED, UNCERTAIN, CANCELLED
+        OUTSTANDING_ATTEMPT, DENIED, SHUTDOWN_FAULT, UNCERTAIN, CANCELLED
     }
 
     public record Result(Decision decision, AdmissionRegistry.Entry entry) {}
@@ -52,8 +52,10 @@ public final class AdmissionGate {
                 return new Result(Decision.UNCERTAIN, entry);
             }
             if (!Boolean.TRUE.equals(held)) {
+                Decision denial = entry.reservation().isShutdownFaultDenied()
+                        ? Decision.SHUTDOWN_FAULT : Decision.DENIED;
                 registry.forgetTerminal(player, entry);
-                return new Result(Decision.DENIED, null);
+                return new Result(denial, null);
             }
             if (!entry.reservation().isUsable()) {
                 return new Result(Decision.CANCELLED, entry);

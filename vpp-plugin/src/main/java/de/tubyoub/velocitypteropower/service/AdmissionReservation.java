@@ -26,6 +26,7 @@ public final class AdmissionReservation {
     private long leaseDeadlineNanos;
     private final UUID requestId = UUID.randomUUID();
     private State state = State.NEW;
+    private boolean shutdownFaultDenied;
     private String token;
     private boolean dispatchPinned;
     private CompletableFuture<Boolean> pinOperation;
@@ -49,6 +50,10 @@ public final class AdmissionReservation {
 
     public synchronized State state() {
         return state;
+    }
+
+    public synchronized boolean isShutdownFaultDenied() {
+        return state == State.DENIED && shutdownFaultDenied;
     }
 
     public synchronized boolean isUsable() {
@@ -134,6 +139,12 @@ public final class AdmissionReservation {
                         }
                         state = token == null ? State.DENIED : State.HELD;
                         return token != null;
+                    }
+                } catch (PowerCoordinatorClient.ShutdownFaultDenied denied) {
+                    synchronized (this) {
+                        shutdownFaultDenied = true;
+                        state = State.DENIED;
+                        return false;
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();

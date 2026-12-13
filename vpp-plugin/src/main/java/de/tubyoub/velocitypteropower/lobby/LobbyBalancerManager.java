@@ -290,6 +290,8 @@ public class LobbyBalancerManager {
 
     // region Helpers
     private boolean tryStart(String serverName) {
+        // Coordinated proxies must not auto-start an unreserved lobby/limbo.
+        if (plugin.isAutomaticShutdownDelegated()) return false;
         long now = System.currentTimeMillis();
         Long until = cooldownUntil.get(serverName);
         if (until != null && until > now) {

@@ -59,13 +59,28 @@ public final class PowerCoordinatorClient {
 
     public record Lease(String token, long remainingMillis) {}
 
+    /** Explicit authenticated denial with no token; never a transport uncertainty. */
+    public static final class ShutdownFaultDenied extends IOException {
+        public ShutdownFaultDenied() {
+            super("Backend recovery required");
+        }
+    }
+
     public Optional<Lease> acquireAdmission(UUID server, UUID requestId)
             throws IOException, InterruptedException {
         JsonNode result = post("/v1/admission/acquire", Map.of(
                 "server_uuid", server.toString(), "request_id", requestId.toString()));
         JsonNode token = result.get("token");
+        JsonNode reason = result.get("reason");
         if (token != null && token.isNull()) {
+            if (reason != null && reason.isTextual() && "SHUTDOWN_FAULT".equals(reason.textValue())) {
+                throw new ShutdownFaultDenied();
+            }
             return Optional.empty();
+        }
+        // A denial category alongside a lease is contradictory. Do not grant it.
+        if (reason != null) {
+            throw new IOException("Conflicting coordinator admission response");
         }
         if (token == null || !token.isTextual() || !token.asText().matches("[0-9a-f]{32}")) {
             throw new IOException("Invalid coordinator token");

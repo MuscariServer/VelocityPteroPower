@@ -452,6 +452,8 @@ public class ServerLifecycleManager {
    * Periodically ensures that configured servers are kept online.
    */
   public void scheduleAlwaysOnlineMaintenance() {
+    // No independent admission reservation exists for these automatic STARTs.
+    if (plugin.isAutomaticShutdownDelegated()) return;
     int interval = configurationManager.getAlwaysOnlineCheckInterval();
     var keepOnline = configurationManager.getAlwaysOnlineList();
     if (interval <= 0 || keepOnline == null || keepOnline.isEmpty()) {
@@ -461,6 +463,7 @@ public class ServerLifecycleManager {
 
     Runnable task = new Runnable() {
       @Override public void run() {
+        if (plugin.isAutomaticShutdownDelegated()) return;
         try {
           var method = configurationManager.getServerCheckMethod();
           boolean canQuery = method == ConfigurationManager.ServerCheckMethod.VELOCITY_PING || rateLimitTracker.canMakeRequest();
