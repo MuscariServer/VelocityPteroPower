@@ -1429,10 +1429,13 @@ class PlayerConnectionScenariosTest {
         when(plugin.getPanelRequestScheduler()).thenReturn(scheduler);
         var player = player("NoReservation");
         Method method = PlayerConnectionHandler.class.getDeclaredMethod(
-                "submitAdmittedPlayerPowerStart", Player.class, String.class, String.class, UUID.class);
+                "submitAdmittedPlayerPowerStart", Player.class, String.class, String.class, UUID.class,
+                de.tubyoub.velocitypteropower.service.AdmissionGate.Result.class,
+                java.util.function.BooleanSupplier.class);
         method.setAccessible(true);
         assertThat(((java.util.concurrent.CompletableFuture<?>) method.invoke(h, player,
-                "survival", "srv-survival", UUID.randomUUID())).join()).isEqualTo(false);
+                "survival", "srv-survival", UUID.randomUUID(), null,
+                (java.util.function.BooleanSupplier) () -> true)).join()).isEqualTo(false);
         verify(api, never()).submitCoordinatedStart(anyString(), any());
         verify(api, never()).powerServer(anyString(), any());
         verifyNoInteractions(scheduler);

@@ -1404,7 +1404,10 @@ public class PlayerConnectionHandler {
               continuation.resume();
               return;
             }
-            submitAdmittedPlayerPowerStart(player, serverName, serverId, claimedGeneration)
+            submitAdmittedPlayerPowerStart(player, serverName, serverId, claimedGeneration,
+                    startAdmission == null ? null : startAdmission.result(),
+                    () -> event.getResult() == pausedResult
+                        && pendingAdmissions.get(player.getUniqueId()) == startAdmission)
                 .whenComplete((submitted, failure) -> {
                   EventTask downstream = null;
                   try {
@@ -2025,12 +2028,14 @@ public class PlayerConnectionHandler {
   }
 
   private java.util.concurrent.CompletableFuture<Boolean> submitAdmittedPlayerPowerStart(
-      Player player, String alias, String serverId, UUID generation) {
-    if (!isCurrentStartSession(player, alias, generation) || !rateLimitTracker.canMakeRequest()) {
+      Player player, String alias, String serverId, UUID generation,
+      AdmissionGate.Result expectedAdmission, java.util.function.BooleanSupplier stillCurrent) {
+    if (expectedAdmission == null || !stillCurrent.getAsBoolean()
+        || !isCurrentStartSession(player, alias, generation) || !rateLimitTracker.canMakeRequest()) {
       return java.util.concurrent.CompletableFuture.completedFuture(false);
     }
     PendingAdmission pending = pendingAdmissions.get(player.getUniqueId());
-    if (pending == null || pending.result().entry() == null) {
+    if (pending == null || pending.result() != expectedAdmission || pending.result().entry() == null) {
       return java.util.concurrent.CompletableFuture.completedFuture(false);
     }
     UUID expected = startupPowerSettings.serverUuid(alias).orElse(null);
@@ -2039,9 +2044,11 @@ public class PlayerConnectionHandler {
       return java.util.concurrent.CompletableFuture.completedFuture(false);
     }
     return admissionGate.startOnce(player.getUniqueId(), player, pending.result(),
-        () -> pendingAdmissions.get(player.getUniqueId()) == pending
+        () -> stillCurrent.getAsBoolean()
+            && pendingAdmissions.get(player.getUniqueId()) == pending
             && isCurrentStartSession(player, alias, generation)
-            && rateLimitTracker.canMakeRequest(),
+            && rateLimitTracker.canMakeRequest()
+            && apiClient.supportsCoordinatedStart(serverId, expected),
         () -> apiClient.submitCoordinatedStart(serverId, expected));
   }
 

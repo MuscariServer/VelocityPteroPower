@@ -398,6 +398,21 @@ class AdmissionReservationTest {
         verify(client, times(1)).claimStart(server, reservation.requestId(), token);
     }
 
+    @Test void staleRouteDuringClaimNeverUsesLateGrant() throws Exception {
+        acquireHeld();
+        var current = new java.util.concurrent.atomic.AtomicBoolean(true);
+        when(client.claimStart(server, reservation.requestId(), token)).thenAnswer(inv -> {
+            current.set(false);
+            return true;
+        });
+        var start = reservation.startOnce(current::get,
+                () -> { fail("unexpected START for stale route"); return true; });
+        runTask();
+        assertFalse(start.join());
+        assertFalse(reservation.startOnce(() -> true, () -> true).join());
+        verify(client, times(1)).claimStart(server, reservation.requestId(), token);
+    }
+
     @Test void explicitStartDenialNeverSubmits() throws Exception {
         acquireHeld();
         when(client.claimStart(server, reservation.requestId(), token)).thenReturn(false);

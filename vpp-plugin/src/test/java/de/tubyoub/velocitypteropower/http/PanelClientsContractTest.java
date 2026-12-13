@@ -167,6 +167,7 @@ class PanelClientsContractTest {
     @Test
     void coordinatedPterodactylStartIsExactBoundedAndNeverFallsBack() throws Exception {
         UUID uuid = UUID.fromString("12345678-0000-4000-8000-000000000001");
+        when(config.getPanelType()).thenReturn(PanelType.pterodactyl);
         when(config.getPterodactylApiKey()).thenReturn("ptlc_fixture");
         var status = new AtomicInteger(204);
         server.createContext("/api/client/", ex -> {
